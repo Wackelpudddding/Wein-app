@@ -1,0 +1,20 @@
+services:
+  wein-app:
+    image: ghcr.io/wackelpudddding/wein-app:latest
+    # Alternativ selbst bauen, wenn der Quellcode auf dem NAS liegt:
+    # build: .
+    container_name: wein-app
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD}
+      SECRET_KEY: ${SECRET_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-opus-5-5}
+      TZ: Europe/Berlin
+    volumes:
+      - ./data:/data
+    # Keine Container-Logs auf die Platte schreiben, damit die HDDs schlafen können.
+    logging:
+      driver: "none"

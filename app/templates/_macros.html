@@ -1,0 +1,19 @@
+{% macro color_dot(color) -%}
+<span class="dot dot-{{ (color or 'none')|lower|replace('ß','ss')|replace('é','e') }}" title="{{ color or 'Farbe unbekannt' }}"></span>
+{%- endmacro %}
+
+{% macro grape_text(grapes) -%}
+{% for g in grapes %}{{ g.name }}{% if g.percent %} {{ '%g'|format(g.percent) }} %{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
+{%- endmacro %}
+
+{% macro bars(rows, total) -%}
+<ul class="bars">
+{% for r in rows %}
+  <li><span class="bar-label">{{ r.label }}</span>
+      <span class="bar"><span style="width: {{ (100 * r.n / total) if total else 0 }}%"></span></span>
+      <span class="bar-n">{{ r.n }}</span></li>
+{% else %}
+  <li class="muted">Noch keine Daten</li>
+{% endfor %}
+</ul>
+{%- endmacro %}

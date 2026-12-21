@@ -1,0 +1,73 @@
+# Weinkeller
+
+Private Web-App für den eigenen Weinbestand. Läuft im Browser am PC und am Handy (als App auf dem Startbildschirm installierbar) und ist für den Betrieb auf einem UGREEN-NAS mit Docker gebaut.
+
+## Funktionen (Version 1)
+
+- **Weine erfassen:** Name, Weingut, Jahrgang, Land, Region, Lage, Farbe, Geschmack, Alkohol, Verschluss, Trinkfenster, Notizen, Foto vom Etikett.
+- **Rebsorten und Cuvée:** beliebig viele Rebsorten pro Wein mit Anteil in Prozent. Ab zwei Rebsorten gilt der Wein als Cuvée.
+- **Flaschen einzeln:** jede Flasche hat Größe, Preis, Händler, Kaufdatum, „eingelagert seit“, Standort und Lage (liegend oder stehend).
+- **Lagerdauer und Wenden:** Lagerdauer wird automatisch berechnet. Mit einem Wende-Intervall zeigt die Übersicht, welche liegenden Flaschen fällig sind. Bei Korken schlägt die App 90 Tage vor.
+- **Hinweise:** „Jetzt trinken“ (Trinkfenster endet), „Trinkfenster vorbei“ und „Korken stehend gelagert“.
+- **Suchen, Filtern, Sortieren:** nach Farbe, Land, Rebsorte, Cuvée, Verschluss, Standort, Jahrgang; sortieren nach Name, Jahrgang, Lagerdauer, Trinkfenster, Preis, Anzahl.
+- **Trinken und Verkosten:** Flasche als getrunken oder verschenkt markieren, mit Sternen, Anlass, Speise und Notiz.
+- **Übersicht:** Anzahl Flaschen und Weine, Einkaufswert, Verteilung nach Farbe, Land, Rebsorte, Verschluss und Standort.
+- **Etikett-Erkennung (optional):** Foto vom Etikett, Claude füllt das Formular vor. Auf Wunsch mit Websuche für Trinkfenster und Rebsorten-Anteile.
+- **Export:** gesamter Bestand als CSV (öffnet in Excel).
+
+Später geplant: Weinschrank mit Fächern als grafische Ansicht.
+
+## Auf dem UGREEN-NAS installieren
+
+Die App ist ein einzelner Docker-Container. Alle Daten (Datenbank und Fotos) liegen in einem Ordner `data` neben der `docker-compose.yml`.
+
+1. In UGOS Pro im App Center die App **Docker** installieren, falls noch nicht vorhanden.
+2. Im Dateimanager einen Ordner anlegen, z. B. `docker/wein-app`. Liegt eine SSD im NAS, den Ordner am besten dort anlegen. Dann bleiben die HDDs bei Nutzung der App ganz in Ruhe.
+3. In Docker unter **Projekte** ein neues Projekt anlegen, als Pfad den Ordner aus Schritt 2 wählen und den Inhalt von [`docker-compose.yml`](docker-compose.yml) einfügen.
+4. Die Werte setzen. Entweder direkt in der Compose-Datei statt der `${…}`-Platzhalter oder als `.env`-Datei im selben Ordner (Vorlage: [`.env.example`](.env.example)):
+   - `APP_PASSWORD`: dein Passwort für die App.
+   - `SECRET_KEY`: eine lange Zufallszeichenfolge (mindestens 32 Zeichen).
+   - `ANTHROPIC_API_KEY`: optional, für die Etikett-Erkennung (siehe unten).
+5. Projekt starten. Die App ist dann unter `http://<IP-des-NAS>:8080` erreichbar.
+
+Das Image wird bei jedem Push auf `main` automatisch gebaut und unter `ghcr.io/wackelpudddding/wein-app:latest` veröffentlicht. Für ein Update in Docker das Image neu ziehen und das Projekt neu starten.
+
+### Am Handy als App
+
+Seite im Browser öffnen, anmelden, dann „Zum Startbildschirm hinzufügen“ (iPhone: Teilen-Menü in Safari, Android: Menü in Chrome).
+
+### Zugriff von unterwegs
+
+UGREENlink deckt laut UGREEN Dateien und die UGOS-eigenen Apps ab, nicht eigene Docker-Container. Empfohlen ist **Tailscale**: als Container auf dem NAS und als App auf dem Handy. Dann ist die App auch unterwegs unter `http://<Tailscale-Name-des-NAS>:8080` erreichbar, ohne Portfreigabe am Router. Die App bitte **nicht** per Portfreigabe offen ins Internet stellen.
+
+### Festplatten schlafen lassen
+
+- Der Container schreibt im Leerlauf nichts: kein Zugriffs-Log, kein Healthcheck, Container-Logs sind abgeschaltet (`logging: none`).
+- Erinnerungen werden beim Öffnen der App berechnet, nicht von einem Hintergrunddienst.
+- Liegen Docker und der `data`-Ordner auf einer SSD, werden die HDDs gar nicht geweckt.
+
+### Sicherung
+
+Es reicht, den Ordner `data` zu sichern (z. B. per UGOS-Backup). Darin liegen `wein.db` und der Ordner `fotos`.
+
+## Etikett-Erkennung mit Claude
+
+1. In der [Anthropic-Konsole](https://console.anthropic.com/) ein Konto anlegen, Guthaben aufladen und einen API-Schlüssel erstellen.
+2. In der Konsole ein monatliches Ausgabelimit setzen.
+3. Den Schlüssel als `ANTHROPIC_API_KEY` im Docker-Projekt eintragen und das Projekt neu starten.
+
+Standardmodell ist `claude-opus-5-5` mit niedrigem Denkaufwand. Mit `CLAUDE_MODEL=claude-haiku-5-5` wird es deutlich günstiger, erkennt schwierige Etiketten aber eventuell schlechter. Die Websuche kostet pro Suche zusätzlich und ist pro Foto auf drei Suchen begrenzt. Lehnt das Modell eine Anfrage ab, springt automatisch ein Ersatzmodell ein (Server-Fallback der Claude-API).
+
+Der Schlüssel bleibt auf dem NAS. Er gehört nie in dieses Repository.
+
+## Entwicklung
+
+```bash
+pip install -r requirements.txt pytest httpx
+DATA_DIR=./data uvicorn app.main:app --reload --port 8080
+pytest -q
+```
+
+Ohne `APP_PASSWORD` läuft die App ohne Login (nur für lokale Tests gedacht).
+
+Technik: Python, FastAPI, SQLite, serverseitig gerenderte Seiten mit Jinja, etwas JavaScript für Formular und Etikett-Erkennung.

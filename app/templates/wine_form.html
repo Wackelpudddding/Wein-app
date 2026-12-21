@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Wein bearbeiten' if wine else 'Neuer Wein' }} · Weinkeller{% endblock %}
+{% block content %}
+<h1>{{ 'Wein bearbeiten' if wine else 'Neuer Wein' }}</h1>
+
+<form method="post" enctype="multipart/form-data" class="stack" id="wine-form"
+      action="{{ '/weine/%d/bearbeiten'|format(wine.id) if wine else '/weine/neu' }}">
+
+  <section class="card">
+    <h2>Etikett</h2>
+    <div class="label-box">
+      <img id="label-preview" {% if wine and wine.photo %}src="/fotos/{{ wine.photo }}"{% endif %} alt="" class="{{ '' if wine and wine.photo else 'hidden' }}">
+      <div class="stack">
+        <label class="btn">📷 Foto aufnehmen oder wählen
+          <input type="file" name="photo" id="photo-input" accept="image/*" capture="environment" hidden>
+        </label>
+        <input type="hidden" name="label_photo" id="label-photo">
+        {% if o.label_enabled %}
+        <label class="inline"><input type="checkbox" id="label-research"> Zusätzlich im Web recherchieren (Trinkfenster, Rebsorten-Anteile)</label>
+        <button type="button" class="btn btn-primary" id="label-btn" disabled>Etikett erkennen</button>
+        <p class="muted small" id="label-status">Foto wählen, dann füllt Claude das Formular vor. Du prüfst und speicherst.</p>
+        {% else %}
+        <p class="muted small">Etikett-Erkennung ist aus. Sie wird aktiv, sobald auf dem NAS ein ANTHROPIC_API_KEY hinterlegt ist.</p>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Wein</h2>
+    <div class="form-grid">
+      <label class="span2">Name *<input name="name" required value="{{ wine.name if wine else '' }}" placeholder="z. B. Kalkstein Riesling"></label>
+      <label class="span2">Weingut<input name="producer" value="{{ wine.producer or '' if wine else '' }}"></label>
+      <label>Jahrgang<input type="number" name="vintage" inputmode="numeric" min="1900" max="2100" value="{{ wine.vintage or '' if wine else '' }}"></label>
+      <label>Farbe<select name="color"><option value=""></option>
+        {% for c in o.colors %}<option {% if wine and wine.color == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+      <label>Geschmack<select name="sweetness"><option value=""></option>
+        {% for s in o.sweetness %}<option {% if wine and wine.sweetness == s %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+      <label>Alkohol %<input name="alcohol" inputmode="decimal" value="{{ ('%g'|format(wine.alcohol)) if wine and wine.alcohol else '' }}"></label>
+      <label>Land<input name="country" list="countries" value="{{ wine.country or '' if wine else '' }}"></label>
+      <label>Region<input name="region" list="regions" value="{{ wine.region or '' if wine else '' }}"></label>
+      <label class="span2">Lage / Appellation<input name="appellation" value="{{ wine.appellation or '' if wine else '' }}"></label>
+      <label>Verschluss<select name="closure" id="closure"><option value=""></option>
+        {% for c in o.closures %}<option {% if wine and wine.closure == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+      <label>Wenden alle … Tage<input type="number" name="turn_interval_days" id="turn-interval" inputmode="numeric" min="0" placeholder="leer = nie" value="{{ wine.turn_interval_days or '' if wine else '' }}"></label>
+      <label>Trinken ab<input type="number" name="drink_from" inputmode="numeric" min="1900" max="2200" value="{{ wine.drink_from or '' if wine else '' }}"></label>
+      <label>Trinken bis<input type="number" name="drink_until" inputmode="numeric" min="1900" max="2200" value="{{ wine.drink_until or '' if wine else '' }}"></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Rebsorten</h2>
+    <p class="muted small">Bei einer Cuvée mehrere Rebsorten eintragen, Anteil in Prozent wenn bekannt.</p>
+    <div id="grapes" class="stack">
+      {% for g in (grapes or [none]) %}
+      <div class="grape-row">
+        <input name="grape_name" list="grape-list" placeholder="Rebsorte" value="{{ g.name if g else '' }}">
+        <input name="grape_percent" inputmode="decimal" placeholder="%" value="{{ ('%g'|format(g.percent)) if g and g.percent else '' }}">
+        <button type="button" class="btn btn-ghost remove-grape" aria-label="Entfernen">✕</button>
+      </div>
+      {% endfor %}
+    </div>
+    <button type="button" class="btn btn-ghost" id="add-grape">+ Rebsorte</button>
+  </section>
+
+  {% if not wine %}
+  <section class="card">
+    <h2>Flaschen</h2>
+    <div class="form-grid">
+      <label>Anzahl<input type="number" name="quantity" value="1" min="1" max="500" inputmode="numeric"></label>
+      <label>Größe<select name="size_ml">{% for s in o.sizes %}<option value="{{ s }}" {% if s == 750 %}selected{% endif %}>{{ ('%g'|format(s / 1000))|replace('.', ',') }} l</option>{% endfor %}</select></label>
+      <label>Preis pro Flasche €<input name="price" inputmode="decimal"></label>
+      <label>Händler<input name="merchant" list="merchants"></label>
+      <label>Kaufdatum<input type="date" name="purchase_date" value="{{ today }}"></label>
+      <label>Eingelagert seit<input type="date" name="stored_since" value="{{ today }}"></label>
+      <label>Standort<input name="location" list="locations" placeholder="z. B. Keller, Regal 2"></label>
+      <label>Lage<select name="position"><option value="liegend">liegend</option><option value="stehend">stehend</option></select></label>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Notizen</h2>
+    <textarea name="notes" rows="4" placeholder="Infos zum Wein, Empfehlung, Speisen …">{{ wine.notes or '' if wine else '' }}</textarea>
+  </section>
+
+  <div class="row sticky-actions">
+    <button class="btn btn-primary" type="submit">Speichern</button>
+    <a class="btn btn-ghost" href="{{ '/weine/%d'|format(wine.id) if wine else '/weine' }}">Abbrechen</a>
+  </div>
+</form>
+
+<template id="grape-template">
+  <div class="grape-row">
+    <input name="grape_name" list="grape-list" placeholder="Rebsorte">
+    <input name="grape_percent" inputmode="decimal" placeholder="%">
+    <button type="button" class="btn btn-ghost remove-grape" aria-label="Entfernen">✕</button>
+  </div>
+</template>
+<datalist id="grape-list">{% for g in o.grapes %}<option value="{{ g }}">{% endfor %}</datalist>
+<datalist id="countries">{% for c in (o.countries + ['Deutschland','Frankreich','Italien','Spanien','Österreich','Portugal','Südafrika','Chile','Argentinien','USA','Australien','Neuseeland'])|unique %}<option value="{{ c }}">{% endfor %}</datalist>
+<datalist id="regions">{% for r in o.regions %}<option value="{{ r }}">{% endfor %}</datalist>
+<datalist id="locations">{% for l in o.locations %}<option value="{{ l }}">{% endfor %}</datalist>
+<datalist id="merchants">{% for m in o.merchants %}<option value="{{ m }}">{% endfor %}</datalist>
+{% endblock %}
