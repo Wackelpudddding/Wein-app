@@ -45,7 +45,7 @@ Unter „Aus dem Chat einfügen“ (`/einfuegen`) nimmt die App einen JSON-Block
 - `color_depth`: blass, mittel, tief
 - `profile_*`: 1 (niedrig) bis 5 (hoch)
 - `aromas`: Namen aus der festen Liste in [`app/karte.py`](app/karte.py)
-- `photo_url`: Link (https) auf ein Flaschenbild. Die App lädt es einmal herunter und speichert es bei den Fotos. Bilder mit weißem oder transparentem Hintergrund werden mittig auf Weiß gesetzt. Fehlt einem vorhandenen Wein das Bild, wird es ergänzt, ein vorhandenes Bild bleibt.
+- `photo_url`: Link (https) auf ein Flaschenbild. Die App lädt es einmal herunter und speichert es bei den Fotos. Flaschen vor einfarbigem Hintergrund setzt sie ganz und mittig ins Bild, transparente Bilder auf Weiß. Fehlt einem vorhandenen Wein das Bild, wird es ergänzt, ein vorhandenes Bild bleibt.
 - `foods` und `occasions`: feste Listen ebenfalls in `app/karte.py`, eigene Begriffe sind erlaubt
 
 ## Auf dem UGREEN-NAS installieren

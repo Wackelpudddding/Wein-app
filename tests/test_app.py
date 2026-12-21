@@ -298,7 +298,10 @@ def test_prepare_photo():
         img = bild.prepare(data)
         assert abs(img.width / img.height - 3 / 4) < 0.01 and img.getpixel((0, 0)) == (255, 255, 255)
         assert img.height < 300  # leerer Rand ist weg, die Flasche bleibt ganz
-    assert bild.prepare(image_bytes(background="navy")).size == (300, 300)
+    dark = bild.prepare(image_bytes(background="black"))
+    assert abs(dark.width / dark.height - 3 / 4) < 0.01 and dark.getpixel((0, 0)) == (0, 0, 0)
+    # Kein einfarbiger Hintergrund: Bild bleibt, wie es ist
+    assert bild.prepare(image_bytes(bottle=(0, 0, 150, 150))).size == (300, 300)
     for data in (b"<html>", image_bytes(bottle=None)):
         with pytest.raises(bild.BildError):
             bild.prepare(data)

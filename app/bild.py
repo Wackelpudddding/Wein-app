@@ -57,7 +57,7 @@ def download(url: str) -> bytes:
 
 
 def prepare(data: bytes) -> Image.Image:
-    """Freigestellte Flaschen kommen ganz und mittig auf Weiß, andere Bilder bleiben, wie sie sind."""
+    """Vor einfarbigem Hintergrund kommt die Flasche ganz und mittig ins Bild, sonst bleibt es, wie es ist."""
     try:
         img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGBA")
     except Exception as exc:  # noqa: BLE001 - ungültige Datei
@@ -66,16 +66,18 @@ def prepare(data: bytes) -> Image.Image:
     img = Image.alpha_composite(white, img).convert("RGB")
     w, h = img.size
     corners = [img.getpixel(p) for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
-    if min(min(c) for c in corners) < 240:
+    if any(max(channel) - min(channel) > 24 for channel in zip(*corners)):
         return img
-    diff = ImageChops.difference(img, Image.new("RGB", img.size, "white")).convert("L")
+    white = min(min(c) for c in corners) >= 240
+    back = (255, 255, 255) if white else corners[0]
+    diff = ImageChops.difference(img, Image.new("RGB", img.size, back)).convert("L")
     box = diff.point(lambda v: 255 if v > 16 else 0).getbbox()
     if not box:
         raise BildError("Das Bild ist leer.")
     img = img.crop(box)
     height = max(img.height, img.width / RATIO) * 1.08
     size = (round(height * RATIO), round(height))
-    canvas = Image.new("RGB", size, "white")
+    canvas = Image.new("RGB", size, back)
     canvas.paste(img, ((size[0] - img.width) // 2, (size[1] - img.height) // 2))
     return canvas
 
