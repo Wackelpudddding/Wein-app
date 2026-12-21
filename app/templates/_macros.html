@@ -1,9 +1,13 @@
-{% macro color_dot(color) -%}
-<span class="dot dot-{{ (color or 'none')|lower|replace('ß','ss')|replace('é','e') }}" title="{{ color or 'Farbe unbekannt' }}"></span>
+{% macro icon(name, cls='') -%}
+<svg class="icon {{ cls }}" viewBox="0 0 24 24" aria-hidden="true"><use href="/static/icons.svg?v={{ static_version }}#{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro dot(hex, title='', cls='') -%}
+<span class="dot {{ cls }}{{ '' if hex else ' dot-none' }}"{% if hex %} style="background:{{ hex }}"{% endif %} title="{{ title or 'Weinfarbe' }}"></span>
 {%- endmacro %}
 
 {% macro grape_text(grapes) -%}
-{% for g in grapes %}{{ g.name }}{% if g.percent %} {{ '%g'|format(g.percent) }} %{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
+{% for g in grapes %}{{ g.name }}{% if g.percent %} {{ ('%g'|format(g.percent))|replace('.', ',') }} %{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
 {%- endmacro %}
 
 {% macro bars(rows, total) -%}
@@ -16,4 +20,94 @@
   <li class="muted">Noch keine Daten</li>
 {% endfor %}
 </ul>
+{%- endmacro %}
+
+{% macro drink_badge(w) -%}
+{% if w.drink == 'jetzt' %}<span class="badge badge-ok">Jetzt trinken</span>{% elif w.drink == 'bereit' %}<span class="badge badge-ok">Trinkreif</span>{% elif w.drink == 'drüber' %}<span class="badge badge-warn">Trinkfenster vorbei</span>{% elif w.drink == 'warten' %}<span class="badge">Noch lagern bis {{ w.drink_from }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro photo(w, cls='') -%}
+{% if w.photo %}<img src="/fotos/{{ w.photo }}" alt="Etikett {{ w.name }}" loading="lazy" class="photo {{ cls }}">
+{%- else %}<span class="photo photo-empty {{ cls }}"{% if w.hex %} style="--wein:{{ w.hex }}"{% endif %}>{{ icon('ui-flasche') }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro radar(r) -%}
+<svg class="radar" viewBox="0 0 {{ r.width }} {{ r.height }}" role="img" aria-label="Geschmacksprofil: {{ r.summary }}"
+     data-cx="{{ r.cx }}" data-cy="{{ r.cy }}" data-r="{{ r.r }}">
+  {% for ring in r.rings %}<polygon class="radar-ring" points="{{ ring }}"/>{% endfor %}
+  {% for a in r.axes %}<line class="radar-axis" x1="{{ r.cx }}" y1="{{ r.cy }}" x2="{{ a.end[0] }}" y2="{{ a.end[1] }}"/>{% endfor %}
+  <polygon class="radar-area" points="{{ r.area }}"/>
+  {% for a in r.axes %}<circle class="radar-dot" cx="{{ a.dot[0] }}" cy="{{ a.dot[1] }}" r="{{ 4 if a.value else 0 }}"><title>{{ a.label }}: {{ a.level }}</title></circle>{% endfor %}
+  {% for a in r.axes %}<text x="{{ a.x }}" y="{{ a.y }}" text-anchor="{{ a.anchor }}"><tspan class="radar-label">{{ a.label }}</tspan><tspan class="radar-level" x="{{ a.x }}" dy="13" data-level="{{ a.key }}">{{ a.level }}</tspan></text>{% endfor %}
+</svg>
+{%- endmacro %}
+
+{% macro aroma_chip(a) -%}
+<span class="aroma" style="--gruppe:{{ a.hex }}">{{ icon(a.icon) }}{{ a.name }}</span>
+{%- endmacro %}
+
+{# ---------------------------------------------- Abschnitte der Karteikarte #}
+
+{% macro kopf(w, tag='h1') -%}
+<header class="karte-kopf">
+  {% if w.photo %}<a href="/fotos/{{ w.photo }}" target="_blank" class="photo-link">{{ photo(w) }}</a>{% else %}{{ photo(w) }}{% endif %}
+  <div>
+    <{{ tag }} class="wein-name">{{ w.name }}</{{ tag }}>
+    {% if w.producer %}<p class="weingut">{{ w.producer }}</p>{% endif %}
+    <p class="herkunft">{{ [w.appellation, w.region, w.country, w.vintage]|select|join(', ') }}</p>
+    {% if w.hex %}<p class="farbe">{{ dot(w.hex, w.color_name, 'dot-big') }} {{ w.color_name or 'Weinfarbe noch offen' }}</p>{% endif %}
+  </div>
+</header>
+{%- endmacro %}
+
+{% macro fakten(w) -%}
+<section>
+  <ul class="fakten">
+    <li><span>Weinart</span>{{ [w.type_name, w.sweetness]|select|join(', ') or '–' }}</li>
+    <li><span>Alkohol</span>{{ ('%g'|format(w.alcohol) ~ ' %')|replace('.', ',') if w.alcohol else '–' }}</li>
+    <li><span>Verschluss</span>{{ w.closure or '–' }}</li>
+  </ul>
+  {% if w.grapes %}<p class="rebsorten"><span>{{ 'Cuvée' if w.grapes|length > 1 else 'Rebsorte' }}</span> {{ grape_text(w.grapes) }}</p>{% endif %}
+</section>
+{%- endmacro %}
+
+{% macro zeit(w) -%}
+{% if w.age or w.owned or w.price or w.drink_from or w.drink_until %}
+<section class="zeit">
+  {% if w.age %}<p>{{ w.age }}</p>{% endif %}
+  {% if w.owned or w.price %}<p>{{ [w.owned, w.price]|select|join(' · ') }}</p>{% endif %}
+  {% if w.drink_from or w.drink_until %}<p>Trinkfenster {% if w.drink_from and w.drink_until %}{{ w.drink_from }} bis {{ w.drink_until }}{% elif w.drink_from %}ab {{ w.drink_from }}{% else %}bis {{ w.drink_until }}{% endif %} {{ drink_badge(w) }}</p>{% endif %}
+</section>
+{% endif %}
+{%- endmacro %}
+
+{% macro profil(w) -%}
+<section class="profil">
+  <h2>Geschmacksprofil</h2>
+  {{ radar(w.radar) }}
+  {% if not w.radar.known %}<p class="muted small">Noch kein Profil hinterlegt.</p>{% endif %}
+</section>
+{%- endmacro %}
+
+{% macro aromen(w) -%}
+{% if w.aromas %}
+<section>
+  <h2>Aromen</h2>
+  <div class="chips">{% for a in w.aromas %}{{ aroma_chip(a) }}{% endfor %}</div>
+</section>
+{% endif %}
+{%- endmacro %}
+
+{% macro passt(w) -%}
+{% if w.foods or w.occasions %}
+<section class="passt">
+  {% if w.foods %}<p><span>Passt zu</span> {{ w.foods|join(', ') }}</p>{% endif %}
+  {% if w.occasions %}<p><span>Anlass</span> {{ w.occasions|join(', ') }}</p>{% endif %}
+</section>
+{% endif %}
+{%- endmacro %}
+
+{% macro bestand(w) -%}
+<p class="bestand"><strong>{{ w.in_stock|length }} {{ 'Flasche' if w.in_stock|length == 1 else 'Flaschen' }} im Bestand</strong>
+{% if w.places %}<span class="muted">{% for place, n in w.places.items() %}{% if w.places|length > 1 %}{{ n }} × {% endif %}{{ place }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</p>
 {%- endmacro %}

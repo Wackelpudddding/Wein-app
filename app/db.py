@@ -75,10 +75,39 @@ CREATE TABLE IF NOT EXISTS tastings (
     note TEXT
 );
 
+CREATE TABLE IF NOT EXISTS wine_aromas (
+    wine_id INTEGER NOT NULL REFERENCES wines(id) ON DELETE CASCADE,
+    aroma TEXT NOT NULL,
+    PRIMARY KEY (wine_id, aroma)
+);
+
+CREATE TABLE IF NOT EXISTS wine_foods (
+    wine_id INTEGER NOT NULL REFERENCES wines(id) ON DELETE CASCADE,
+    name TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (wine_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS wine_occasions (
+    wine_id INTEGER NOT NULL REFERENCES wines(id) ON DELETE CASCADE,
+    name TEXT NOT NULL COLLATE NOCASE,
+    PRIMARY KEY (wine_id, name)
+);
+
 CREATE INDEX IF NOT EXISTS idx_bottles_wine ON bottles(wine_id);
 CREATE INDEX IF NOT EXISTS idx_bottles_status ON bottles(status);
 CREATE INDEX IF NOT EXISTS idx_tastings_wine ON tastings(wine_id);
 """
+
+# Spalten, die nach Version 1 dazukamen. init_db ergänzt sie in bestehenden Datenbanken.
+NEW_WINE_COLUMNS = {
+    "color_hue": "TEXT",
+    "color_depth": "TEXT",
+    "profile_body": "INTEGER",
+    "profile_sweet": "INTEGER",
+    "profile_tannin": "INTEGER",
+    "profile_acid": "INTEGER",
+    "profile_alcohol": "INTEGER",
+}
 
 COMMON_GRAPES = [
     "Riesling", "Spätburgunder", "Grauburgunder", "Weißburgunder", "Müller-Thurgau",
@@ -115,6 +144,10 @@ def init_db() -> None:
     PHOTO_DIR.mkdir(parents=True, exist_ok=True)
     with get_db() as conn:
         conn.executescript(SCHEMA)
+        existing = {r["name"] for r in conn.execute("PRAGMA table_info(wines)")}
+        for column, kind in NEW_WINE_COLUMNS.items():
+            if column not in existing:
+                conn.execute(f"ALTER TABLE wines ADD COLUMN {column} {kind}")
         if conn.execute("SELECT COUNT(*) FROM grapes").fetchone()[0] == 0:
             conn.executemany(
                 "INSERT OR IGNORE INTO grapes(name) VALUES (?)",

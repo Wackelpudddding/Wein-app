@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Aus dem Chat einfügen · Weinkeller{% endblock %}
+{% block content %}
+<article class="karte karte-schmal">
+  <header><h1>Aus dem Chat einfügen</h1></header>
+  {% if results %}
+  <section>
+    <ul class="plain">
+    {% for r in results %}
+      <li><a href="/weine/{{ r.id }}">{{ r.title }}</a>
+        {% if r.new %}<span class="badge badge-ok">angelegt</span>{% else %}<span class="badge">gibt es schon, nicht geändert</span>{% endif %}
+        {% if r.ignored %}<div class="muted small">Nicht übernommen, weil unbekannt: {{ r.ignored|join(', ') }}</div>{% endif %}</li>
+    {% endfor %}
+    </ul>
+    <div class="row"><a class="btn btn-primary" href="/weine">Zur Bibliothek</a> <a class="btn" href="/einfuegen">Weitere einfügen</a></div>
+  </section>
+  {% else %}
+  <section>
+    <p>Beschreib Claude im Chat deinen Wein oder schick ein Foto vom Etikett. Du bekommst einen Block mit den Weindaten zurück. Kopier ihn komplett hierher, auch mehrere Weine auf einmal.</p>
+    {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/einfuegen" class="stack">
+      <label>Weindaten<textarea name="daten" rows="12" class="code" required spellcheck="false" placeholder='[{"name": "Kalkstein Riesling", "vintage": 2023, …}]'>{{ daten or '' }}</textarea></label>
+      <div class="row"><button class="btn btn-primary" type="submit">Weine anlegen</button></div>
+    </form>
+  </section>
+  {% endif %}
+</article>
+{% endblock %}
