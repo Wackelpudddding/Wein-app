@@ -17,7 +17,7 @@ Später geplant: Weinschrank mit Fächern als grafische Ansicht.
 
 ## Weindaten aus dem Chat
 
-Unter „Aus dem Chat einfügen“ (`/einfuegen`) nimmt die App einen JSON-Block mit einem oder mehreren Weinen an. Pflicht ist nur `name`. Weine, die es mit gleichem Namen, Weingut und Jahrgang schon gibt, bleiben unverändert.
+Unter „Aus dem Chat einfügen“ (`/einfuegen`) nimmt die App einen JSON-Block mit einem oder mehreren Weinen an. Pflicht ist nur `name`. Weine, die es mit gleichem Namen, Weingut und Jahrgang schon gibt, bleiben unverändert, nur ein fehlendes Bild wird ergänzt.
 
 ```json
 [
@@ -31,7 +31,7 @@ Unter „Aus dem Chat einfügen“ (`/einfuegen`) nimmt die App einen JSON-Block
     "profile_body": 4, "profile_sweet": 1, "profile_tannin": 4, "profile_acid": 3, "profile_alcohol": 4,
     "aromas": ["Brombeere", "Kirsche", "Zedernholz", "Vanille"],
     "foods": ["Wild", "Käse"], "occasions": ["Festessen"],
-    "notes": "",
+    "notes": "", "photo_url": "https://www.example.com/flasche.png",
     "bottles": [{"quantity": 3, "price": 24.9, "purchase_date": "2025-10-10", "merchant": "",
                  "location": "Keller", "position": "liegend", "size_ml": 750}]
   }
@@ -45,6 +45,7 @@ Unter „Aus dem Chat einfügen“ (`/einfuegen`) nimmt die App einen JSON-Block
 - `color_depth`: blass, mittel, tief
 - `profile_*`: 1 (niedrig) bis 5 (hoch)
 - `aromas`: Namen aus der festen Liste in [`app/karte.py`](app/karte.py)
+- `photo_url`: Link (https) auf ein Flaschenbild. Die App lädt es einmal herunter und speichert es bei den Fotos. Flaschen vor einfarbigem Hintergrund setzt sie ganz und mittig ins Bild, transparente Bilder auf Weiß. Fehlt einem vorhandenen Wein das Bild, wird es ergänzt, ein vorhandenes Bild bleibt.
 - `foods` und `occasions`: feste Listen ebenfalls in `app/karte.py`, eigene Begriffe sind erlaubt
 
 ## Auf dem UGREEN-NAS installieren
