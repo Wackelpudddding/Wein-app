@@ -10,9 +10,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 
 RUN useradd --uid 1000 --create-home wein && mkdir -p /data && chown wein /data
-USER wein
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 VOLUME /data
 EXPOSE 8080
 
 # Kein Zugriffs-Log und kein Healthcheck: im Leerlauf schreibt der Container nichts.
+ENTRYPOINT ["entrypoint.sh"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log", "--log-level", "warning", "--proxy-headers"]
