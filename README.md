@@ -58,9 +58,13 @@ Die App läuft in einem einzelnen Docker-Container, ein zweiter kleiner Containe
    - `APP_PASSWORD`: dein Passwort für die App.
    - `SECRET_KEY`: eine lange Zufallszeichenfolge (mindestens 32 Zeichen).
    - `ANTHROPIC_API_KEY`: optional, für die Etikett-Erkennung (siehe unten).
+
+   **Achtung bei `$`:** Docker Compose hält Text nach einem `$` für eine Variable und lässt ihn weg. Erkennbar ist das an Meldungen wie `The "S" variable is not set`. Das Passwort in der App ist dann ein anderes als das eingetragene. Am einfachsten nur Buchstaben und Ziffern verwenden. Sonst gilt:
+   - in der `.env`-Datei den Wert in einfache Anführungszeichen setzen: `APP_PASSWORD='mein$passwort'`
+   - direkt in der Compose-Datei zusätzlich jedes `$` verdoppeln: `APP_PASSWORD: 'mein$$passwort'`
 5. Projekt starten. Die App ist dann unter `http://<IP-des-NAS>:8080` erreichbar.
 
-Das Image wird bei jedem Push auf `main` automatisch gebaut und unter `ghcr.io/wackelpudddding/wein-app:latest` veröffentlicht. Updates holt sich das NAS von selbst, siehe nächster Abschnitt.
+Das Image wird bei jedem Push auf `main` automatisch für Intel/AMD (`amd64`) und ARM (`arm64`) gebaut und unter `ghcr.io/wackelpudddding/wein-app:latest` veröffentlicht. Updates holt sich das NAS von selbst, siehe nächster Abschnitt.
 
 ### Automatische Updates
 

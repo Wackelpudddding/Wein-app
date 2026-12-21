@@ -8,6 +8,8 @@ services:
     ports:
       - "8080:8080"
     environment:
+      # Werte am besten in die .env-Datei schreiben. Wer sie direkt hier einträgt: in '...' setzen
+      # und jedes $ verdoppeln ($$), sonst hält Docker den Text dahinter für eine Variable.
       APP_PASSWORD: ${APP_PASSWORD}
       SECRET_KEY: ${SECRET_KEY}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
