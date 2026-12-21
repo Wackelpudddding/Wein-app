@@ -15,6 +15,31 @@ services:
       TZ: Europe/Berlin
     volumes:
       - ./data:/data
+    labels:
+      # Nur Container mit diesem Label werden von Watchtower aktualisiert.
+      com.centurylinklabs.watchtower.enable: "true"
     # Keine Container-Logs auf die Platte schreiben, damit die HDDs schlafen können.
+    logging:
+      driver: "none"
+
+  # Holt neue Versionen der Wein-App automatisch. Wer das nicht möchte, löscht diesen Block.
+  watchtower:
+    # Gepflegter Nachfolger des eingestellten containrrr/watchtower, bewusst mit fester Version.
+    image: ghcr.io/nicholas-fedor/watchtower:1.21.2
+    container_name: wein-app-watchtower
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Berlin
+      # Einmal täglich um 03:17 Uhr (Sekunde Minute Stunde Tag Monat Wochentag).
+      WATCHTOWER_SCHEDULE: "0 17 3 * * *"
+      # Nur Container mit dem Label oben, alle anderen auf dem NAS bleiben unberührt.
+      WATCHTOWER_LABEL_ENABLE: "true"
+      # Altes Image nach dem Update löschen.
+      WATCHTOWER_CLEANUP: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    # Das Image prüft sich sonst alle 30 Sekunden selbst. Aus, damit im Leerlauf nichts läuft.
+    healthcheck:
+      disable: true
     logging:
       driver: "none"

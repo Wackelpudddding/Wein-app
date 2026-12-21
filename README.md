@@ -19,7 +19,7 @@ Später geplant: Weinschrank mit Fächern als grafische Ansicht.
 
 ## Auf dem UGREEN-NAS installieren
 
-Die App ist ein einzelner Docker-Container. Alle Daten (Datenbank und Fotos) liegen in einem Ordner `data` neben der `docker-compose.yml`.
+Die App läuft in einem einzelnen Docker-Container, ein zweiter kleiner Container hält sie aktuell. Alle Daten (Datenbank und Fotos) liegen in einem Ordner `data` neben der `docker-compose.yml`.
 
 1. In UGOS Pro im App Center die App **Docker** installieren, falls noch nicht vorhanden.
 2. Im Dateimanager einen Ordner anlegen, z. B. `docker/wein-app`. Liegt eine SSD im NAS, den Ordner am besten dort anlegen. Dann bleiben die HDDs bei Nutzung der App ganz in Ruhe.
@@ -30,7 +30,18 @@ Die App ist ein einzelner Docker-Container. Alle Daten (Datenbank und Fotos) lie
    - `ANTHROPIC_API_KEY`: optional, für die Etikett-Erkennung (siehe unten).
 5. Projekt starten. Die App ist dann unter `http://<IP-des-NAS>:8080` erreichbar.
 
-Das Image wird bei jedem Push auf `main` automatisch gebaut und unter `ghcr.io/wackelpudddding/wein-app:latest` veröffentlicht. Für ein Update in Docker das Image neu ziehen und das Projekt neu starten.
+Das Image wird bei jedem Push auf `main` automatisch gebaut und unter `ghcr.io/wackelpudddding/wein-app:latest` veröffentlicht. Updates holt sich das NAS von selbst, siehe nächster Abschnitt.
+
+### Automatische Updates
+
+In der `docker-compose.yml` ist neben der App ein zweiter kleiner Container eingetragen: **Watchtower** (`wein-app-watchtower`). Er schaut jede Nacht um 03:17 Uhr nach, ob es ein neues Image der Wein-App gibt. Wenn ja, lädt er es, startet die App damit neu (kurze Unterbrechung) und löscht das alte Image. Einstellungen und der Ordner `data` bleiben erhalten.
+
+- **Bestehende Installation umstellen:** Projekt in Docker öffnen, den Inhalt der `docker-compose.yml` durch die neue Fassung ersetzen und das Projekt neu bereitstellen. Werte, die direkt in der Compose-Datei stehen (Passwort, `SECRET_KEY`, API-Schlüssel), vorher notieren und wieder eintragen. Eine `.env`-Datei bleibt, wie sie ist.
+- **Nur die Wein-App:** Watchtower aktualisiert ausschließlich Container mit dem Label `com.centurylinklabs.watchtower.enable: "true"`. Das trägt hier nur die Wein-App. Haben andere Container auf dem NAS dieses Label, werden sie ebenfalls aktualisiert.
+- **Uhrzeit ändern:** `WATCHTOWER_SCHEDULE` anpassen (Sekunde Minute Stunde Tag Monat Wochentag), z. B. `"0 30 18 * * *"` für täglich 18:30 Uhr. Ist das NAS zu dieser Zeit aus, wird die Prüfung nicht nachgeholt, sondern läuft am nächsten Tag.
+- **Sofort aktualisieren:** in Docker das Image neu ziehen und das Projekt neu bereitstellen.
+- **Zugriffsrechte:** Um Container neu starten zu können, braucht Watchtower Zugriff auf den Docker-Socket und damit technisch auf das gesamte Docker des NAS. Die Beschränkung auf die Wein-App ist eine Einstellung, keine technische Sperre. Wer das nicht möchte, löscht den Block `watchtower` und aktualisiert von Hand.
+- **Watchtower selbst** hat eine feste Version und aktualisiert sich nicht. Für eine neuere die Versionsnummer in der Compose-Datei ändern ([Versionen](https://github.com/nicholas-fedor/watchtower/releases)). Verwendet wird die gepflegte Weiterführung, weil das ursprüngliche `containrrr/watchtower` eingestellt ist.
 
 ### Am Handy als App
 
@@ -42,7 +53,8 @@ UGREENlink deckt laut UGREEN Dateien und die UGOS-eigenen Apps ab, nicht eigene 
 
 ### Festplatten schlafen lassen
 
-- Der Container schreibt im Leerlauf nichts: kein Zugriffs-Log, kein Healthcheck, Container-Logs sind abgeschaltet (`logging: none`).
+- Beide Container schreiben im Leerlauf nichts: kein Zugriffs-Log, kein Healthcheck, Container-Logs sind abgeschaltet (`logging: none`).
+- Watchtower prüft nur einmal pro Nacht. Liegt Docker auf den HDDs, können sie dabei kurz anlaufen.
 - Erinnerungen werden beim Öffnen der App berechnet, nicht von einem Hintergrunddienst.
 - Liegen Docker und der `data`-Ordner auf einer SSD, werden die HDDs gar nicht geweckt.
 
