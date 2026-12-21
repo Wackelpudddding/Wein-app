@@ -242,3 +242,63 @@ def test_upgrade_from_version_1(tmp_path, monkeypatch):
     with db.get_db() as conn:
         row = conn.execute("SELECT * FROM wines").fetchone()
         assert row["name"] == "Alter Bestand" and row["profile_body"] is None
+
+
+def image_bytes(mode="RGB", size=(300, 300), background="white", bottle=(120, 20, 180, 280)):
+    import io
+    from PIL import Image
+
+    img = Image.new(mode, size, background)
+    if bottle:
+        img.paste("darkgreen", bottle)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_import_photo_from_link(client, monkeypatch):
+    import json
+    import app.bild as bild
+
+    login(client)
+    urls = []
+    monkeypatch.setattr(bild, "download", lambda url: urls.append(url) or image_bytes())
+    client.post("/einfuegen", data={"daten": '[{"name": "A"}]'})
+    block = json.dumps([{"name": n, "photo_url": f"https://shop.example/{n}.png"} for n in "AB"])
+    page = client.post("/einfuegen", data={"daten": block}).text
+    assert page.count("Bild ergänzt") == 2 and "nicht geändert" not in page
+    for wine_id in (1, 2):
+        assert "/fotos/" in client.get(f"/weine/{wine_id}").text
+    # Vorhandene Bilder bleiben und werden nicht noch einmal geladen
+    assert "Bild ergänzt" not in client.post("/einfuegen", data={"daten": block}).text
+    assert len(urls) == 2
+
+
+def test_import_keeps_wine_when_photo_fails(client):
+    login(client)
+    page = client.post("/einfuegen", data={
+        "daten": '[{"name": "A", "photo_url": "https://127.0.0.1/a.png"}]'}).text
+    assert "angelegt" in page and "Ohne Bild" in page
+    assert client.get("/weine/1").status_code == 200
+
+
+@pytest.mark.parametrize("url", [
+    "http://example.com/a.png", "file:///etc/passwd", "https://192.168.2.1/a.png",
+    "https://[::1]/a.png", "https://localhost/a.png", "https://a:b/x.png", "kein link"])
+def test_photo_link_only_public_https(url):
+    import app.bild as bild
+    with pytest.raises(bild.BildError):
+        bild.check_url(url)
+
+
+def test_prepare_photo():
+    import app.bild as bild
+
+    for data in (image_bytes(), image_bytes("RGBA", background=(0, 0, 0, 0))):
+        img = bild.prepare(data)
+        assert abs(img.width / img.height - 3 / 4) < 0.01 and img.getpixel((0, 0)) == (255, 255, 255)
+        assert img.height < 300  # leerer Rand ist weg, die Flasche bleibt ganz
+    assert bild.prepare(image_bytes(background="navy")).size == (300, 300)
+    for data in (b"<html>", image_bytes(bottle=None)):
+        with pytest.raises(bild.BildError):
+            bild.prepare(data)

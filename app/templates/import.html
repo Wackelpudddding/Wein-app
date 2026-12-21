@@ -8,7 +8,9 @@
     <ul class="plain">
     {% for r in results %}
       <li><a href="/weine/{{ r.id }}">{{ r.title }}</a>
-        {% if r.new %}<span class="badge badge-ok">angelegt</span>{% else %}<span class="badge">gibt es schon, nicht geändert</span>{% endif %}
+        {% if r.new %}<span class="badge badge-ok">angelegt</span>{% else %}<span class="badge">gibt es schon{{ '' if r.photo_added else ', nicht geändert' }}</span>{% endif %}
+        {% if r.photo_added %}<span class="badge badge-ok">Bild ergänzt</span>{% endif %}
+        {% if r.photo_error %}<div class="muted small">Ohne Bild: {{ r.photo_error }}</div>{% endif %}
         {% if r.ignored %}<div class="muted small">Nicht übernommen, weil unbekannt: {{ r.ignored|join(', ') }}</div>{% endif %}</li>
     {% endfor %}
     </ul>

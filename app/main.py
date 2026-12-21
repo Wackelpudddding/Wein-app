@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
@@ -29,7 +30,7 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageOps
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import karte, label
+from . import bild, karte, label
 from .db import PHOTO_DIR, get_db, init_db
 
 BASE = Path(__file__).parent
@@ -195,6 +196,10 @@ def save_photo(upload: UploadFile | None) -> str | None:
         img = ImageOps.exif_transpose(img).convert("RGB")
     except Exception as exc:  # noqa: BLE001 - ungültige Datei
         raise HTTPException(400, "Foto konnte nicht gelesen werden.") from exc
+    return store_photo(img)
+
+
+def store_photo(img: Image.Image) -> str:
     img.thumbnail((1600, 1600))
     name = f"{uuid.uuid4().hex}.jpg"
     img.save(PHOTO_DIR / name, "JPEG", quality=82)
@@ -889,6 +894,33 @@ def text_fields(data: dict) -> dict[str, str]:
     return {k: str(v) for k, v in data.items() if isinstance(v, (str, int, float))}
 
 
+def import_photos(wines: list[dict], results: list[dict]) -> None:
+    """Bilder zu den Links holen. Weine, die schon ein Bild haben, behalten es."""
+    with get_db() as conn:
+        bare = {row["id"] for row in conn.execute("SELECT id FROM wines WHERE photo IS NULL")}
+    jobs = {}
+    for data, result in zip(wines, results):
+        url = data.get("photo_url")
+        if isinstance(url, str) and url.strip() and result["id"] in bare:
+            jobs.setdefault(result["id"], (url.strip(), result))
+
+    def load(job):
+        try:
+            return store_photo(bild.fetch(job[0]))
+        except bild.BildError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        loaded = list(pool.map(load, jobs.values()))
+    with get_db() as conn:
+        for (wine_id, (_, result)), photo in zip(jobs.items(), loaded):
+            if isinstance(photo, bild.BildError):
+                result["photo_error"] = str(photo)
+            else:
+                conn.execute("UPDATE wines SET photo = ? WHERE id = ?", (photo, wine_id))
+                result["photo_added"] = True
+
+
 def import_wine(conn, data: dict) -> dict:
     """Einen Wein anlegen. Schon vorhandene Weine bleiben unverändert."""
     fields = text_fields(data)
@@ -941,6 +973,7 @@ def import_wines(request: Request, daten: str = Form("")):
             status_code=400)
     with get_db() as conn:
         results = [import_wine(conn, wine) for wine in wines]
+    import_photos(wines, results)
     return templates.TemplateResponse(request, "import.html", {"error": None, "results": results})
 
 
