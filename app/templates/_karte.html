@@ -1,0 +1,102 @@
+{# Vollständige Karteikarte. Erwartet: w, tastings, o, today #}
+<article class="karte" id="karte" data-wine="{{ w.id }}">
+  {{ m.kopf(w) }}
+  {{ m.fakten(w) }}
+  {{ m.zeit(w) }}
+  {{ m.profil(w) }}
+  {{ m.aromen(w) }}
+  {{ m.passt(w) }}
+
+  <section>
+    {{ m.bestand(w) }}
+    {% if w.in_stock %}
+    <details class="trinken" name="aktion">
+      <summary class="btn btn-primary btn-wide">Flasche getrunken</summary>
+      <form method="post" action="/weine/{{ w.id }}/getrunken" class="form-grid">
+        {% if w.in_stock|length > 1 %}
+        <label class="wide">Welche Flasche<select name="bottle_id">{% for b in w.in_stock %}<option value="{{ b.id }}">{{ b.location or 'ohne Standort' }}, {{ b.position }}, {{ ('%g'|format(b.size_ml / 1000))|replace('.', ',') }} l (Nr. {{ b.id }})</option>{% endfor %}</select></label>
+        {% else %}<input type="hidden" name="bottle_id" value="{{ w.in_stock[0].id }}">{% endif %}
+        <label>Datum<input type="date" name="date" value="{{ today.isoformat() }}"></label>
+        <label>Bewertung<select name="rating"><option value="">keine</option>{% for i in range(5, 0, -1) %}<option value="{{ i }}">{{ '★' * i }}</option>{% endfor %}</select></label>
+        <label>Anlass<input name="occasion" list="occasions"></label>
+        <label>Dazu gegessen<input name="food" list="foods"></label>
+        <label class="wide">Notiz<textarea name="note" rows="2" placeholder="Wie war er?"></textarea></label>
+        <button class="btn btn-primary" name="action" value="getrunken">Als getrunken speichern</button>
+        <button class="btn" name="action" value="verschenkt">Verschenkt</button>
+      </form>
+    </details>
+    {% endif %}
+  </section>
+
+  {% if w.notes %}<section><h2>Notizen</h2><p class="notes">{{ w.notes }}</p></section>{% endif %}
+
+  <section>
+    <h2>Verkostungen</h2>
+    <ul class="plain">
+    {% for t in tastings %}
+      <li><strong>{{ t.date|de_date }}</strong>{% if t.rating %} <span class="sterne" aria-label="{{ t.rating }} von 5 Sternen">{{ '★' * t.rating }}</span>{% endif %}
+        {% if t.occasion %}· {{ t.occasion }}{% endif %}{% if t.food %} · zu {{ t.food }}{% endif %}
+        {% if t.note %}<div>{{ t.note }}</div>{% endif %}
+        <form method="post" action="/verkostungen/{{ t.id }}/loeschen" class="inline-form"><button class="link" data-confirm="Verkostung löschen?">löschen</button></form></li>
+    {% else %}
+      <li class="muted">Noch keine. Sterne und Notiz kannst du bei „Flasche getrunken“ vergeben.</li>
+    {% endfor %}
+    </ul>
+  </section>
+
+  <section>
+    <h2>Flaschen</h2>
+    {% if w.turn_interval_days %}<p class="muted small">Wenden alle {{ w.turn_interval_days }} Tage{% if w.turn_due %} <span class="badge badge-warn">fällig</span>{% endif %}</p>{% endif %}
+    {% if w.turn_interval_days and w.in_stock %}<form method="post" action="/weine/{{ w.id }}/wenden"><button class="btn">{{ m.icon('ui-wenden') }} Alle gewendet</button></form>{% endif %}
+    <ul class="bottles">
+    {% for b in w.bottles %}
+      {% set due = w.dues.get(b.id) %}
+      <li class="{{ 'gone' if b.status != 'im_bestand' }}">
+        <details>
+          <summary>
+            <span>Nr. {{ b.id }} · {{ ('%g'|format(b.size_ml / 1000))|replace('.', ',') }} l · {{ b.location or 'ohne Standort' }}, {{ b.position }}{% if b.status != 'im_bestand' %} · {{ b.status }} am {{ b.removed_at|de_date }}{% endif %}</span>
+            {% if due and due <= today %}<span class="badge badge-warn">wenden fällig</span>{% endif %}
+            {% if w.cork and b.position == 'stehend' and b.status == 'im_bestand' %}<span class="badge badge-warn">Korken steht</span>{% endif %}
+          </summary>
+          <p class="muted small">Gekauft {{ b.purchase_date|de_date }}{% if b.merchant %} bei {{ b.merchant }}{% endif %}{% if b.price is not none %} für {{ b.price|euro }}{% endif %} · gelagert {{ b.stored_since|storage }}{% if due %} · wenden am {{ due.isoformat()|de_date }}{% endif %}</p>
+          {% if b.status == 'im_bestand' %}
+          <form method="post" action="/flaschen/{{ b.id }}" class="form-grid">
+            <label>Standort<input name="location" list="locations" value="{{ b.location or '' }}"></label>
+            <label>Lage<select name="position"><option {% if b.position == 'liegend' %}selected{% endif %}>liegend</option><option {% if b.position == 'stehend' %}selected{% endif %}>stehend</option></select></label>
+            <label>Größe<select name="size_ml">{% for s in ([b.size_ml] + o.sizes)|unique|sort %}<option value="{{ s }}" {% if s == b.size_ml %}selected{% endif %}>{{ ('%g'|format(s / 1000))|replace('.', ',') }} l</option>{% endfor %}</select></label>
+            <label>Preis €<input name="price" inputmode="decimal" value="{{ ('%.2f'|format(b.price))|replace('.', ',') if b.price is not none else '' }}"></label>
+            <label>Händler<input name="merchant" list="merchants" value="{{ b.merchant or '' }}"></label>
+            <label>Kaufdatum<input type="date" name="purchase_date" value="{{ b.purchase_date or '' }}"></label>
+            <label>Eingelagert seit<input type="date" name="stored_since" value="{{ b.stored_since or '' }}"></label>
+            <div class="row wide">
+              <button class="btn btn-primary" name="action" value="speichern">Speichern</button>
+              <button class="btn" name="action" value="wenden">Gewendet</button>
+              <button class="btn btn-danger" name="action" value="loeschen" data-confirm="Flasche Nr. {{ b.id }} endgültig löschen?">Löschen</button>
+            </div>
+          </form>
+          {% else %}
+          <form method="post" action="/flaschen/{{ b.id }}"><button class="btn" name="action" value="zurueck">Zurück in den Bestand</button></form>
+          {% endif %}
+        </details>
+      </li>
+    {% endfor %}
+    </ul>
+    <details class="mehr">
+      <summary>Flaschen hinzufügen</summary>
+      <form method="post" action="/weine/{{ w.id }}/flaschen" class="form-grid">
+        {% include "_flaschen_felder.html" %}
+        <button class="btn btn-primary wide" type="submit">Hinzufügen</button>
+      </form>
+    </details>
+  </section>
+
+  <footer class="karte-fuss">
+    <a class="btn" href="/weine/{{ w.id }}/bearbeiten">Karte bearbeiten</a>
+    <form method="post" action="/weine/{{ w.id }}/loeschen"><button class="btn btn-danger" data-confirm="{{ w.name }} mit allen Flaschen und Verkostungen löschen?">Wein löschen</button></form>
+    <p class="muted small">Erfasst am {{ w.created_at|de_date }}</p>
+  </footer>
+</article>
+<datalist id="locations">{% for l in o.locations %}<option value="{{ l }}">{% endfor %}</datalist>
+<datalist id="merchants">{% for x in o.merchants %}<option value="{{ x }}">{% endfor %}</datalist>
+<datalist id="foods">{% for x in o.foods %}<option value="{{ x }}">{% endfor %}</datalist>
+<datalist id="occasions">{% for x in o.occasions %}<option value="{{ x }}">{% endfor %}</datalist>

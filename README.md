@@ -2,20 +2,50 @@
 
 Private Web-App für den eigenen Weinbestand. Läuft im Browser am PC und am Handy (als App auf dem Startbildschirm installierbar) und ist für den Betrieb auf einem UGREEN-NAS mit Docker gebaut.
 
-## Funktionen (Version 1)
+## Funktionen
 
-- **Weine erfassen:** Name, Weingut, Jahrgang, Land, Region, Lage, Farbe, Geschmack, Alkohol, Verschluss, Trinkfenster, Notizen, Foto vom Etikett.
-- **Rebsorten und Cuvée:** beliebig viele Rebsorten pro Wein mit Anteil in Prozent. Ab zwei Rebsorten gilt der Wein als Cuvée.
-- **Flaschen einzeln:** jede Flasche hat Größe, Preis, Händler, Kaufdatum, „eingelagert seit“, Standort und Lage (liegend oder stehend).
-- **Lagerdauer und Wenden:** Lagerdauer wird automatisch berechnet. Mit einem Wende-Intervall zeigt die Übersicht, welche liegenden Flaschen fällig sind. Bei Korken schlägt die App 90 Tage vor.
-- **Hinweise:** „Jetzt trinken“ (Trinkfenster endet), „Trinkfenster vorbei“ und „Korken stehend gelagert“.
-- **Suchen, Filtern, Sortieren:** nach Farbe, Land, Rebsorte, Cuvée, Verschluss, Standort, Jahrgang; sortieren nach Name, Jahrgang, Lagerdauer, Trinkfenster, Preis, Anzahl.
-- **Trinken und Verkosten:** Flasche als getrunken oder verschenkt markieren, mit Sternen, Anlass, Speise und Notiz.
-- **Übersicht:** Anzahl Flaschen und Weine, Einkaufswert, Verteilung nach Farbe, Land, Rebsorte, Verschluss und Standort.
-- **Etikett-Erkennung (optional):** Foto vom Etikett, Claude füllt das Formular vor. Auf Wunsch mit Websuche für Trinkfenster und Rebsorten-Anteile.
+- **Heute:** „Was trinke ich heute?“ filtert den Bestand nach Speise und Anlass, trinkreife Weine zuerst. Darunter Hinweise (Flaschen wenden, Trinkfenster endet, Korken stehend gelagert) und „Keller in Zahlen“.
+- **Bibliothek:** am Handy als Kartenstapel zum Wischen oder als Raster mit Fotos, am PC zweispaltig mit Liste und Karteikarte. Suchen, filtern (Farbe, Land, Rebsorte, Cuvée, Verschluss, Standort, Jahrgang) und sortieren.
+- **Karteikarte:** Foto, Herkunft, echte Weinfarbe, Fakten, Rebsorten mit Anteil, Alter, Besitzdauer, Preis, Trinkfenster, Geschmacksprofil als Fünfeck, Aromen mit Icons, Speisen, Anlässe, Notizen und Verkostungen.
+- **Neuer Wein:** das Plus öffnet am Handy sofort die Kamera, danach das Formular. Wer das Foto abbricht, landet ohne Foto im Formular.
+- **Aus dem Chat einfügen:** Weindaten, die Claude im Chat erstellt, als Block einfügen. Kein API-Schlüssel nötig (Format siehe unten).
+- **Flaschen einzeln:** Größe, Preis, Händler, Kaufdatum, Standort, Lage und Wende-Erinnerung. „Flasche getrunken“ geht direkt auf der Karte, mit Sternen und Notiz.
 - **Export:** gesamter Bestand als CSV (öffnet in Excel).
+- **Etikett-Erkennung (optional):** nur mit API-Schlüssel. Sie füllt bisher Name, Herkunft, Rebsorten und Trinkfenster vor, noch nicht Profil, Farbe und Aromen.
 
 Später geplant: Weinschrank mit Fächern als grafische Ansicht.
+
+## Weindaten aus dem Chat
+
+Unter „Aus dem Chat einfügen“ (`/einfuegen`) nimmt die App einen JSON-Block mit einem oder mehreren Weinen an. Pflicht ist nur `name`. Weine, die es mit gleichem Namen, Weingut und Jahrgang schon gibt, bleiben unverändert.
+
+```json
+[
+  {
+    "name": "Château Beispiel", "producer": "Domaine Muster", "vintage": 2018,
+    "country": "Frankreich", "region": "Bordeaux", "appellation": "",
+    "color": "Rot", "sweetness": "trocken", "alcohol": 13.5, "closure": "Naturkorken",
+    "grapes": [{"name": "Merlot", "percent": 70}, {"name": "Cabernet Sauvignon", "percent": 30}],
+    "drink_from": 2024, "drink_until": 2030, "turn_interval_days": 90,
+    "color_hue": "rubin", "color_depth": "mittel",
+    "profile_body": 4, "profile_sweet": 1, "profile_tannin": 4, "profile_acid": 3, "profile_alcohol": 4,
+    "aromas": ["Brombeere", "Kirsche", "Zedernholz", "Vanille"],
+    "foods": ["Wild", "Käse"], "occasions": ["Festessen"],
+    "notes": "",
+    "bottles": [{"quantity": 3, "price": 24.9, "purchase_date": "2025-10-10", "merchant": "",
+                 "location": "Keller", "position": "liegend", "size_ml": 750}]
+  }
+]
+```
+
+- `color`: Rot, Weiß, Rosé, Schaumwein, Süßwein, Orange
+- `sweetness`: trocken, halbtrocken, feinherb, lieblich, süß
+- `closure`: Naturkorken, Presskorken, Kunststoffkorken, Schraubverschluss, Glasverschluss, Kronkorken
+- `color_hue`: zitronengelb, goldgelb, bernstein, rosa, lachs, orange, purpur, rubin, granat, ziegelrot
+- `color_depth`: blass, mittel, tief
+- `profile_*`: 1 (niedrig) bis 5 (hoch)
+- `aromas`: Namen aus der festen Liste in [`app/karte.py`](app/karte.py)
+- `foods` und `occasions`: feste Listen ebenfalls in `app/karte.py`, eigene Begriffe sind erlaubt
 
 ## Auf dem UGREEN-NAS installieren
 
@@ -71,3 +101,5 @@ pytest -q
 Ohne `APP_PASSWORD` läuft die App ohne Login (nur für lokale Tests gedacht).
 
 Technik: Python, FastAPI, SQLite, serverseitig gerenderte Seiten mit Jinja, etwas JavaScript für Formular und Etikett-Erkennung.
+
+Die Schriften Playfair Display und Inter liegen unter `app/static/fonts` (SIL Open Font License).

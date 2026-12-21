@@ -1,80 +1,117 @@
 {% extends "base.html" %}
-{% from "_macros.html" import bars %}
+{% import "_macros.html" as m with context %}
+{% block title %}Heute · Weinkeller{% endblock %}
 {% block content %}
-<section class="stats">
-  <a class="stat" href="/weine"><strong>{{ stats.bottles or 0 }}</strong><span>Flaschen</span></a>
-  <a class="stat" href="/weine"><strong>{{ stats.wines or 0 }}</strong><span>Weine</span></a>
-  <div class="stat"><strong>{{ stats.value|euro if stats.value else '–' }}</strong><span>Einkaufswert</span></div>
-  <div class="stat"><strong>{{ '%.1f'|format(stats.liters or 0)|replace('.', ',') }} l</strong><span>Inhalt</span></div>
+<section class="heute">
+  <h1>Was trinke ich <em>heute?</em></h1>
+  <form method="get" action="/" class="heute-wahl">
+    <label>Speise<select name="speise" data-autosubmit><option value="">Egal</option>
+      {% for f in foods %}<option {% if speise == f %}selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
+    <label>Anlass<select name="anlass" data-autosubmit><option value="">Egal</option>
+      {% for a in occasions %}<option {% if anlass == a %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+    <noscript><button class="btn">Zeigen</button></noscript>
+  </form>
+
+  {% if tonight %}
+  <ul class="vorschlaege">
+  {% for w in tonight %}
+    <li><a href="/weine/{{ w.id }}">
+      {{ m.photo(w, 'photo-klein') }}
+      <span class="liste-text"><strong>{{ w.name }}</strong>
+        <span class="muted">{{ [w.producer, w.vintage]|select|join(', ') }}</span>
+        <span class="vorschlag-zeile">{{ m.dot(w.hex, w.color_name) }} {{ [w.type_name, w.sweetness]|select|join(', ') }}</span>
+        <span>{{ m.drink_badge(w) }}</span></span>
+    </a></li>
+  {% endfor %}
+  </ul>
+  {% if more %}<p><a href="/weine?sort=drink">Alle Weine in der Bibliothek ansehen</a></p>{% endif %}
+  {% elif speise or anlass %}
+  <div class="leer">
+    <p>Kein Wein im Bestand passt zu {{ [speise, anlass]|select|join(' und ') }}.</p>
+    <p class="muted small">Speisen und Anlässe legst du auf der Karteikarte unter „Karte bearbeiten“ fest.</p>
+    <a class="btn" href="/">Auswahl zurücksetzen</a>
+  </div>
+  {% else %}
+  <div class="leer">
+    <p>Dein Keller ist noch leer. Am schnellsten geht es mit einem Foto vom Etikett oder mit Weindaten aus dem Chat.</p>
+    <div class="row"><a class="btn btn-primary" href="/weine/neu">Ersten Wein erfassen</a> <a class="btn" href="/einfuegen">Aus dem Chat einfügen</a></div>
+  </div>
+  {% endif %}
 </section>
 
-{% if not stats.bottles %}
-<section class="card empty">
-  <h2>Willkommen im Weinkeller</h2>
-  <p>Noch keine Flaschen erfasst. Leg deinen ersten Wein an, am Handy am schnellsten mit einem Foto vom Etikett.</p>
-  <a class="btn btn-primary" href="/weine/neu">Ersten Wein erfassen</a>
-</section>
-{% endif %}
-
-{% if turn_list %}
-<section class="card hint">
-  <h2>Bald wenden</h2>
-  <form method="post" action="/wenden">
-    <ul class="checklist">
-    {% for e in turn_list %}
-      <li><label><input type="checkbox" name="wine_id" value="{{ e.wine.wine_id }}" checked>
-        <a href="/weine/{{ e.wine.wine_id }}">{{ e.wine.name }}{% if e.wine.vintage %} {{ e.wine.vintage }}{% endif %}</a>
-        <span class="muted">{{ e.count }} Fl. · {% if e.due <= today %}fällig seit {{ e.due.isoformat()|de_date }}{% else %}fällig am {{ e.due.isoformat()|de_date }}{% endif %}</span></label></li>
+{% if turn_list or drink_now or standing_cork %}
+<div class="hinweise">
+  {% if turn_list %}
+  <section class="hinweis">
+    <h2>{{ m.icon('ui-wenden') }} Flaschen wenden</h2>
+    <form method="post" action="/wenden">
+      <ul class="plain checklist">
+      {% for e in turn_list %}
+        <li><label><input type="checkbox" name="wine_id" value="{{ e.wine.wine_id }}" checked>
+          <span><a href="/weine/{{ e.wine.wine_id }}">{{ e.wine.name }}{% if e.wine.vintage %} {{ e.wine.vintage }}{% endif %}</a>
+          <span class="muted small">{{ e.count }} {{ 'Flasche' if e.count == 1 else 'Flaschen' }}, {% if e.due <= today %}fällig seit {{ e.due.isoformat()|de_date }}{% else %}fällig am {{ e.due.isoformat()|de_date }}{% endif %}</span></span></label></li>
+      {% endfor %}
+      </ul>
+      <button class="btn" type="submit">Als gewendet markieren</button>
+    </form>
+  </section>
+  {% endif %}
+  {% if drink_now %}
+  <section class="hinweis">
+    <h2>{{ m.icon('ui-uhr') }} Trinkfenster endet</h2>
+    <ul class="plain">
+    {% for w in drink_now %}
+      <li><a href="/weine/{{ w.id }}">{{ w.name }}{% if w.vintage %} {{ w.vintage }}{% endif %}</a>
+        <span class="badge {{ 'badge-warn' if w.drink_until < today.year else '' }}">bis {{ w.drink_until }}</span>
+        <span class="muted small">{{ w.in_stock }} {{ 'Flasche' if w.in_stock == 1 else 'Flaschen' }}</span></li>
     {% endfor %}
     </ul>
-    <button class="btn" type="submit">Ausgewählte als gewendet markieren</button>
-  </form>
-</section>
-{% endif %}
-
-{% if drink_now %}
-<section class="card hint">
-  <h2>Jetzt trinken</h2>
-  <ul class="plain">
-  {% for w in drink_now %}
-    <li><a href="/weine/{{ w.id }}">{{ w.name }}{% if w.vintage %} {{ w.vintage }}{% endif %}</a>
-      <span class="badge {{ 'badge-warn' if w.drink_until < today.year else '' }}">bis {{ w.drink_until }}</span>
-      <span class="muted">{{ w.in_stock }} Fl.</span></li>
-  {% endfor %}
-  </ul>
-</section>
-{% endif %}
-
-{% if standing_cork %}
-<section class="card hint">
-  <h2>Korken stehend gelagert</h2>
-  <p class="muted">Bei Korken sollten Flaschen liegen, sonst trocknet der Korken aus.</p>
-  <ul class="plain">
-  {% for w in standing_cork %}
-    <li><a href="/weine/{{ w.id }}">{{ w.name }}{% if w.vintage %} {{ w.vintage }}{% endif %}</a> <span class="muted">{{ w.n }} Fl.</span></li>
-  {% endfor %}
-  </ul>
-</section>
+  </section>
+  {% endif %}
+  {% if standing_cork %}
+  <section class="hinweis">
+    <h2>{{ m.icon('ui-korken') }} Korken stehend gelagert</h2>
+    <p class="muted small">Leg diese Flaschen hin, sonst trocknet der Korken aus.</p>
+    <ul class="plain">
+    {% for w in standing_cork %}
+      <li><a href="/weine/{{ w.id }}">{{ w.name }}{% if w.vintage %} {{ w.vintage }}{% endif %}</a> <span class="muted small">{{ w.n }} {{ 'Flasche' if w.n == 1 else 'Flaschen' }}</span></li>
+    {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
 {% endif %}
 
 {% if stats.bottles %}
-<section class="grid2">
-  <div class="card"><h2>Nach Farbe</h2>{{ bars(by_color, stats.bottles) }}</div>
-  <div class="card"><h2>Nach Land</h2>{{ bars(by_country, stats.bottles) }}</div>
-  <div class="card"><h2>Rebsorten</h2>{{ bars(by_grape, stats.bottles) }}</div>
-  <div class="card"><h2>Verschluss</h2>{{ bars(by_closure, stats.bottles) }}</div>
-  <div class="card"><h2>Standort</h2>{{ bars(by_location, stats.bottles) }}</div>
-  <div class="card"><h2>Zuletzt getrunken</h2>
-    <ul class="plain">
-    {% for t in recent %}
-      <li><a href="/weine/{{ t.wine_id }}">{{ t.name }}{% if t.vintage %} {{ t.vintage }}{% endif %}</a>
-        <span class="muted">{{ t.date|de_date }}{% if t.rating %} · {{ '★' * t.rating }}{% endif %}</span></li>
-    {% else %}
-      <li class="muted">Noch nichts getrunken</li>
-    {% endfor %}
-    </ul>
-  </div>
+<section class="zahlen">
+  <h2>Keller in Zahlen</h2>
+  <dl class="stats">
+    <div><dt>Flaschen</dt><dd>{{ stats.bottles }}</dd></div>
+    <div><dt>Weine</dt><dd>{{ stats.wines }}</dd></div>
+    <div><dt>Einkaufswert</dt><dd>{{ stats.value|euro if stats.value else '–' }}</dd></div>
+    <div><dt>Inhalt</dt><dd>{{ '%.1f'|format(stats.liters or 0)|replace('.', ',') }} l</dd></div>
+  </dl>
+  <details class="mehr">
+    <summary>Verteilung ansehen</summary>
+    <div class="verteilung">
+      <div><h3>Farbe</h3>{{ m.bars(by_color, stats.bottles) }}</div>
+      <div><h3>Land</h3>{{ m.bars(by_country, stats.bottles) }}</div>
+      <div><h3>Rebsorten</h3>{{ m.bars(by_grape, stats.bottles) }}</div>
+      <div><h3>Verschluss</h3>{{ m.bars(by_closure, stats.bottles) }}</div>
+      <div><h3>Standort</h3>{{ m.bars(by_location, stats.bottles) }}</div>
+      <div><h3>Zuletzt getrunken</h3>
+        <ul class="plain">
+        {% for t in recent %}
+          <li><a href="/weine/{{ t.wine_id }}">{{ t.name }}{% if t.vintage %} {{ t.vintage }}{% endif %}</a>
+            <span class="muted small">{{ t.date|de_date }}</span>{% if t.rating %} <span class="sterne">{{ '★' * t.rating }}</span>{% endif %}</li>
+        {% else %}
+          <li class="muted">Noch keine Verkostung notiert</li>
+        {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </details>
 </section>
-<p class="footer-links"><a href="/export.csv">Bestand als CSV exportieren</a>{% if request.session.get('ok') %} · <a href="/logout">Abmelden</a>{% endif %}</p>
 {% endif %}
+<p class="footer-links"><a href="/einfuegen">Aus dem Chat einfügen</a> · <a href="/export.csv">Als CSV exportieren</a>{% if request.session.get('ok') %} · <a href="/logout">Abmelden</a>{% endif %}</p>
 {% endblock %}

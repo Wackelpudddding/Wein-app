@@ -52,8 +52,8 @@ def test_create_and_dashboard(client):
     page = client.get(f"/weine/{wine_id}").text
     assert "Kalkstein Riesling" in page and "3 Flaschen im Bestand" in page
     dash = client.get("/").text
-    assert "Bald wenden" in dash  # 200 Tage gelagert, Intervall 90
-    assert "Jetzt trinken" in dash
+    assert "Flaschen wenden" in dash  # 200 Tage gelagert, Intervall 90
+    assert "Trinkfenster endet" in dash
     assert "37,50 €" in dash
 
 
@@ -75,7 +75,7 @@ def test_turn_drink_and_tasting(client):
     login(client)
     wine_id = create(client)
     client.post("/wenden", data={"wine_id": str(wine_id)})
-    assert "Bald wenden" not in client.get("/").text
+    assert "Flaschen wenden" not in client.get("/").text
     import app.db as db
     with db.get_db() as conn:
         bottle_id = conn.execute("SELECT id FROM bottles WHERE wine_id = ?", (wine_id,)).fetchone()[0]
@@ -95,7 +95,8 @@ def test_export_and_delete(client):
 
 def test_label_disabled_without_key(client):
     login(client)
-    assert "Etikett-Erkennung ist aus" in client.get("/weine/neu").text
+    page = client.get("/weine/neu").text
+    assert "Etikett erkennen" not in page and "Aus dem Chat einfügen" in page
 
 
 def test_label_endpoint_with_mock(client, monkeypatch, tmp_path):
@@ -117,3 +118,127 @@ def test_label_endpoint_with_mock(client, monkeypatch, tmp_path):
     assert saved.exists() and max(Image.open(saved).size) == 1600
     wine_id = create(client, label_photo=body["photo"])
     assert body["photo"] in client.get(f"/weine/{wine_id}").text
+
+
+def test_card_shows_profile_color_and_tags(client):
+    login(client)
+    wine_id = create(client, color_pick="rubin:mittel", profile_body="4", profile_acid="9",
+                     aroma=["brombeere", "gibt-es-nicht"], food=["Wild"],
+                     food_extra="Flammkuchen, wild", occasion=["Festessen"],
+                     purchase_date=(date.today() - timedelta(days=430)).isoformat())
+    page = client.get(f"/weine/{wine_id}").text
+    assert "mittleres Rubin" in page and "#941B33" in page
+    assert "Körper mittel-plus" in page and "Säure keine Angabe" in page
+    assert "Brombeere" in page and "gibt-es-nicht" not in page
+    assert "Wild, Flammkuchen" in page  # Dublette "wild" fällt weg
+    assert f"Wein ist {date.today().year - 2021} Jahre alt" in page
+    assert "Seit 14 Monaten bei dir" in page
+    # Bearbeiten ersetzt die Schlagworte, eigene Speisen bleiben wählbar
+    form = client.get(f"/weine/{wine_id}/bearbeiten").text
+    assert 'value="Flammkuchen" checked' in form
+    client.post(f"/weine/{wine_id}/bearbeiten", data={"name": "Neu", "food": ["Fisch"]})
+    page = client.get(f"/weine/{wine_id}").text
+    assert "Fisch" in page and "Wild" not in page.split("<datalist")[0]
+
+
+def test_tonight_filters_and_orders(client):
+    login(client)
+    year = date.today().year
+    create(client, name="Wartet noch", drink_from=str(year + 3), drink_until="", food=["Wild"])
+    create(client, name="Jetzt reif", drink_from="2020", drink_until=str(year + 3),
+           food=["Wild"], occasion=["Festessen"])
+    create(client, name="Nur zu Fisch", food=["Fisch"])
+    top = client.get("/?speise=Wild").text.split("</form>")[1].split("hinweise")[0]
+    assert top.index("Jetzt reif") < top.index("Wartet noch") and "Nur zu Fisch" not in top
+    top = client.get("/?speise=Wild&anlass=Festessen").text.split("</form>")[1].split("hinweise")[0]
+    assert "Jetzt reif" in top and "Wartet noch" not in top
+    assert "Kein Wein im Bestand passt zu Pizza" in client.get("/?speise=Pizza").text
+
+
+def test_library_view_is_remembered(client):
+    login(client)
+    create(client)
+    assert 'id="stapel"' in client.get("/weine").text
+    assert 'class="raster"' in client.get("/weine?ansicht=raster").text
+    assert 'class="raster"' in client.get("/weine").text
+
+
+def test_drink_from_card(client):
+    login(client)
+    wine_id, other = create(client), create(client, name="Anderer")
+    import app.db as db
+    with db.get_db() as conn:
+        bottle, foreign = (conn.execute("SELECT id FROM bottles WHERE wine_id = ?", (w,)).fetchone()[0]
+                           for w in (wine_id, other))
+    url = f"/weine/{wine_id}/getrunken"
+    client.post(url, data={"bottle_id": bottle, "rating": "5", "note": "Herrlich"})
+    page = client.get(f"/weine/{wine_id}").text
+    assert "2 Flaschen im Bestand" in page and "Herrlich" in page
+    assert client.post(url, data={"bottle_id": bottle}).status_code == 404  # schon getrunken
+    assert client.post(url, data={"bottle_id": foreign}).status_code == 404
+
+
+def test_photo_from_plus_button(client):
+    import io
+    from PIL import Image
+
+    login(client)
+    buf = io.BytesIO()
+    Image.new("RGB", (300, 400), "red").save(buf, "JPEG")
+    name = client.post("/api/foto", files={"photo": ("e.jpg", buf.getvalue(), "image/jpeg")}).json()["photo"]
+    assert f'value="{name}"' in client.get(f"/weine/neu?foto={name}").text
+    assert "geheim.txt" not in client.get("/weine/neu?foto=../geheim.txt").text
+    assert name in client.get(f"/weine/{create(client, label_photo=name)}").text
+
+
+IMPORT = """Hier sind deine Weine:
+```json
+[{"name": "Beispiel Rot", "producer": "Château Test", "vintage": 2018, "country": "Frankreich",
+  "color": "Rot", "sweetness": "trocken", "alcohol": 13.5, "closure": "Naturkorken",
+  "grapes": [{"name": "Merlot", "percent": 70}, {"name": "Cabernet Sauvignon", "percent": 30}],
+  "color_hue": "Rubin", "color_depth": "mittel", "profile_body": 4, "profile_tannin": 4,
+  "aromas": ["Brombeere", "Schwarze Johannisbeere", "Einhornstaub"], "foods": ["Wild"],
+  "occasions": ["Festessen"],
+  "bottles": [{"quantity": 2, "price": 24.9, "location": "Keller"}, {"quantity": 1, "location": "Küche"}]},
+ {"name": "Beispiel Weiß"}]
+```
+Viel Spaß!"""
+
+
+def test_import_from_chat(client):
+    login(client)
+    page = client.post("/einfuegen", data={"daten": IMPORT}).text
+    assert page.count("angelegt") == 2 and "Einhornstaub" in page
+    card = client.get("/weine/1").text
+    assert "3 Flaschen im Bestand" in card and "24,90 €" in card and "13,5 %" in card
+    assert "Merlot 70 %" in card and "mittleres Rubin" in card
+    assert "Schwarze Johannisbeere" in card and "Körper mittel-plus" in card
+    # Noch einmal einfügen legt nichts doppelt an
+    assert client.post("/einfuegen", data={"daten": IMPORT}).text.count("gibt es schon") == 2
+    csv = client.get("/export.csv").text
+    assert "mittleres Rubin" in csv and csv.count("\n") == 5
+
+
+@pytest.mark.parametrize("text", ["", "hallo", '[{"name": "A"', '[{"name": "A"}, {"vintage": 2020}]', "[]"])
+def test_import_errors_save_nothing(client, text):
+    login(client)
+    assert client.post("/einfuegen", data={"daten": text}).status_code == 400
+    assert "0 Weine" in client.get("/weine?bestand=0").text
+
+
+def test_upgrade_from_version_1(tmp_path, monkeypatch):
+    """Eine Datenbank aus Version 1 bekommt die neuen Spalten, die Weine bleiben."""
+    import sqlite3
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    import app.db as db
+    importlib.reload(db)
+    conn = sqlite3.connect(tmp_path / "wein.db")
+    conn.executescript(db.SCHEMA)
+    conn.execute("INSERT INTO wines (name) VALUES ('Alter Bestand')")
+    conn.commit()
+    conn.close()
+    db.init_db()
+    db.init_db()
+    with db.get_db() as conn:
+        row = conn.execute("SELECT * FROM wines").fetchone()
+        assert row["name"] == "Alter Bestand" and row["profile_body"] is None

@@ -1,0 +1,9 @@
+{# Angaben für neue Flaschen. Erwartet: o, today #}
+<label>Anzahl<input type="number" name="quantity" value="1" min="1" max="500" inputmode="numeric"></label>
+<label>Preis pro Flasche €<input name="price" inputmode="decimal"></label>
+<label>Kaufdatum<input type="date" name="purchase_date" value="{{ today }}"></label>
+<label>Händler<input name="merchant" list="merchants"></label>
+<label>Standort<input name="location" list="locations" placeholder="z. B. Keller, Regal 2"></label>
+<label>Lage<select name="position"><option value="liegend">liegend</option><option value="stehend">stehend</option></select></label>
+<label>Größe<select name="size_ml">{% for s in o.sizes %}<option value="{{ s }}" {% if s == 750 %}selected{% endif %}>{{ ('%g'|format(s / 1000))|replace('.', ',') }} l</option>{% endfor %}</select></label>
+<label>Eingelagert seit<input type="date" name="stored_since" value="{{ today }}"></label>

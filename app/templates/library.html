@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% import "_macros.html" as m with context %}
+{% block title %}{{ w.name ~ ' · ' if opened else 'Bibliothek · ' }}Weinkeller{% endblock %}
+{% block body_class %}library{{ ' opened' if opened }}{% endblock %}
+{% block content %}
+<div class="pane-list">
+  <h1 class="seitentitel">Bibliothek</h1>
+  <form method="get" action="/weine" class="searchbar" id="filter-form">
+    <input type="search" name="q" value="{{ filters.q }}" placeholder="Name, Weingut, Region, Rebsorte" aria-label="Suchen">
+    <details class="filters">
+      <summary>Filter{% if active %} ({{ active }}){% endif %}</summary>
+      <div class="form-grid">
+        <label>Farbe<select name="color" data-autosubmit><option value="">Alle</option>
+          {% for c in o.colors %}<option {% if filters.color == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+        <label>Land<select name="country" data-autosubmit><option value="">Alle</option>
+          {% for c in o.countries %}<option {% if filters.country == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+        <label>Rebsorte<select name="grape" data-autosubmit><option value="">Alle</option>
+          {% for g in o.grapes %}<option {% if filters.grape == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select></label>
+        <label>Cuvée<select name="cuvee" data-autosubmit><option value="">Alle</option>
+          <option value="1" {% if filters.cuvee == '1' %}selected{% endif %}>Nur Cuvées</option>
+          <option value="0" {% if filters.cuvee == '0' %}selected{% endif %}>Nur reinsortig</option></select></label>
+        <label>Verschluss<select name="closure" data-autosubmit><option value="">Alle</option>
+          {% for c in o.closures %}<option {% if filters.closure == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+        <label>Standort<select name="location" data-autosubmit><option value="">Alle</option>
+          {% for l in o.locations %}<option {% if filters.location == l %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>
+        <label>Jahrgang von<input type="number" name="vintage_from" value="{{ filters.vintage_from }}" inputmode="numeric" min="1900" max="2100"></label>
+        <label>Jahrgang bis<input type="number" name="vintage_to" value="{{ filters.vintage_to }}" inputmode="numeric" min="1900" max="2100"></label>
+        <label>Anzeigen<select name="bestand" data-autosubmit>
+          <option value="1" {% if filters.bestand == '1' %}selected{% endif %}>Nur im Bestand</option>
+          <option value="0" {% if filters.bestand == '0' %}selected{% endif %}>Auch ausgetrunkene</option></select></label>
+        <label>Sortieren nach<select name="sort" data-autosubmit>
+          {% for key, (label, _) in sorts.items() %}<option value="{{ key }}" {% if filters.sort == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+        <div class="row wide"><button class="btn btn-primary" type="submit">Anwenden</button> <a href="/weine" class="btn">Zurücksetzen</a></div>
+      </div>
+    </details>
+  </form>
+
+  <div class="list-meta">
+    <p class="muted">{{ wines|length }} {{ 'Wein' if wines|length == 1 else 'Weine' }}, {{ total_bottles }} {{ 'Flasche' if total_bottles == 1 else 'Flaschen' }}</p>
+    {% set join = query ~ '&' if query else '?' %}
+    <div class="umschalter" role="group" aria-label="Ansicht">
+      <a href="/weine{{ join }}ansicht=stapel" {% if view == 'stapel' %}aria-current="true"{% endif %}>{{ m.icon('ui-karten') }} Stapel</a>
+      <a href="/weine{{ join }}ansicht=raster" {% if view == 'raster' %}aria-current="true"{% endif %}>{{ m.icon('ui-raster') }} Raster</a>
+    </div>
+  </div>
+
+  {% if not wines %}
+  <div class="leer">
+    <p>{{ 'Keine Weine zu dieser Auswahl.' if query else 'Hier stehen bald deine Weine.' }}</p>
+    {% if query %}<a href="/weine" class="btn">Alle Weine zeigen</a>{% else %}<a href="/weine/neu" class="btn btn-primary">Ersten Wein erfassen</a>{% endif %}
+  </div>
+  {% endif %}
+
+  {# PC: kompakte Liste #}
+  <ul class="liste" id="liste">
+  {% for x in wines %}
+    <li><a href="/weine/{{ x.id }}{{ query }}" data-wine="{{ x.id }}" {% if w and w.id == x.id %}aria-current="true"{% endif %}>
+      {{ m.photo(x.card, 'photo-klein') }}
+      <span class="liste-text"><strong>{{ x.name }}</strong>
+        <span class="muted">{{ [x.producer, x.vintage]|select|join(', ') }}</span></span>
+      {{ m.dot(x.card.hex, x.card.color_name) }}
+      <span class="anzahl" title="Flaschen im Bestand">{{ x.in_stock or 0 }}</span>
+    </a></li>
+  {% endfor %}
+  </ul>
+
+  {# Handy: Kartenstapel oder Raster #}
+  {% if wines and view == 'stapel' %}
+  <div class="stapel-rahmen">
+    <div class="stapel" id="stapel" tabindex="0" aria-label="Kartenstapel">
+    {% for x in wines %}
+      {% set k = x.card %}
+      <article class="karte stapel-karte">
+        {{ m.kopf(k, 'h2') }}{{ m.fakten(k) }}{{ m.zeit(k) }}{{ m.profil(k) }}{{ m.aromen(k) }}{{ m.passt(k) }}
+        <section>{{ m.bestand(k) }}<a class="btn btn-primary btn-wide" href="/weine/{{ x.id }}{{ query }}">Karte öffnen</a></section>
+      </article>
+    {% endfor %}
+    </div>
+    <div class="stapel-nav">
+      <button type="button" class="btn-rund" data-stapel="-1" aria-label="Vorherige Karte">{{ m.icon('ui-links') }}</button>
+      <span id="stapel-stand" class="muted" aria-live="polite">1 von {{ wines|length }}</span>
+      <button type="button" class="btn-rund" data-stapel="1" aria-label="Nächste Karte">{{ m.icon('ui-rechts') }}</button>
+    </div>
+  </div>
+  {% elif wines %}
+  <ul class="raster">
+  {% for x in wines %}
+    <li><a href="/weine/{{ x.id }}{{ query }}">
+      {{ m.photo(x.card) }}
+      <strong>{{ x.name }}</strong>
+      <span class="raster-zeile">{{ m.dot(x.card.hex, x.card.color_name) }} {{ x.vintage or 'ohne Jahrgang' }}</span>
+    </a></li>
+  {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+
+<div class="pane-card" id="pane-card">
+  {% if w %}
+  <a href="/weine{{ query }}" class="zurueck">{{ m.icon('ui-links') }} Bibliothek</a>
+  {% include "_karte.html" %}
+  {% endif %}
+</div>
+{% endblock %}

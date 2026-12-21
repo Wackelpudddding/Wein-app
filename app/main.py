@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import json
 import os
+import re
 import secrets
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import (
@@ -17,6 +21,7 @@ from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
     RedirectResponse,
+    Response,
     StreamingResponse,
 )
 from fastapi.staticfiles import StaticFiles
@@ -24,7 +29,7 @@ from fastapi.templating import Jinja2Templates
 from PIL import Image, ImageOps
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import label
+from . import karte, label
 from .db import PHOTO_DIR, get_db, init_db
 
 BASE = Path(__file__).parent
@@ -48,6 +53,18 @@ SORTS = {
     "count": ("Anzahl", "in_stock DESC"),
     "added": ("Zuletzt erfasst", "w.id DESC"),
 }
+# Reihenfolge für "Was trinke ich heute?": trinkreife Weine zuerst
+DRINK_ORDER = {"jetzt": 0, "bereit": 1, "drüber": 2, None: 3, "warten": 4}
+VIEWS = ("stapel", "raster")
+
+
+def static_version() -> str:
+    """Prüfsumme der statischen Dateien, damit Updates nicht im Browser-Cache hängen."""
+    digest = hashlib.sha256()
+    for path in sorted((BASE / "static").rglob("*")):
+        if path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:10]
 
 
 
@@ -60,6 +77,8 @@ async def lifespan(_app):
 app = FastAPI(title="Wein-App", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 templates = Jinja2Templates(directory=BASE / "templates")
+STATIC_VERSION = static_version()
+templates.env.globals["static_version"] = STATIC_VERSION
 
 
 # ---------------------------------------------------------------- Hilfsfunktionen
@@ -153,6 +172,18 @@ def clean(value: str | None) -> str | None:
     return value or None
 
 
+def level(value: str | None) -> int | None:
+    number = to_int(value)
+    return number if number in range(1, 6) else None
+
+
+def existing_photo(name: str | None) -> str | None:
+    """Name eines schon hochgeladenen Fotos, sonst None."""
+    if name and re.fullmatch(r"[0-9a-f]{32}\.jpg", name) and (PHOTO_DIR / name).is_file():
+        return name
+    return None
+
+
 def save_photo(upload: UploadFile | None) -> str | None:
     if not upload or not upload.filename:
         return None
@@ -170,6 +201,12 @@ def save_photo(upload: UploadFile | None) -> str | None:
     return name
 
 
+def tag_options(conn, table: str, fixed: list[str]) -> list[str]:
+    """Feste Schlagworte plus alle selbst ergänzten."""
+    used = [r[0] for r in conn.execute(f"SELECT DISTINCT name FROM {table} ORDER BY name")]
+    return karte.clean_tags(fixed + used, fixed)
+
+
 def all_options(conn):
     return {
         "colors": COLORS,
@@ -185,6 +222,8 @@ def all_options(conn):
             "SELECT DISTINCT location FROM bottles WHERE location IS NOT NULL ORDER BY location")],
         "merchants": [r[0] for r in conn.execute(
             "SELECT DISTINCT merchant FROM bottles WHERE merchant IS NOT NULL ORDER BY merchant")],
+        "foods": tag_options(conn, "wine_foods", karte.FOODS),
+        "occasions": tag_options(conn, "wine_occasions", karte.OCCASIONS),
         "label_enabled": label.is_enabled(),
     }
 
@@ -211,6 +250,79 @@ def save_grapes(conn, wine_id: int, names: list[str], percents: list[str]) -> No
             "INSERT OR REPLACE INTO wine_grapes(wine_id, grape_id, percent) VALUES (?,?,?)",
             (wine_id, grape_id, to_float(pct)),
         )
+
+
+def save_tags(conn, wine_id: int, aromas: list[str], foods: list[str],
+              occasions: list[str]) -> None:
+    for table, column, values in (
+        ("wine_aromas", "aroma", {k for k in map(karte.slug, aromas) if k in karte.AROMAS}),
+        ("wine_foods", "name", karte.clean_tags(foods, karte.FOODS)),
+        ("wine_occasions", "name", karte.clean_tags(occasions, karte.OCCASIONS)),
+    ):
+        conn.execute(f"DELETE FROM {table} WHERE wine_id = ?", (wine_id,))
+        conn.executemany(
+            f"INSERT OR IGNORE INTO {table}(wine_id, {column}) VALUES (?, ?)",
+            [(wine_id, v) for v in values],
+        )
+
+
+def form_tags(form) -> tuple[list[str], list[str], list[str]]:
+    return (
+        form.getlist("aroma"),
+        form.getlist("food") + (form.get("food_extra") or "").split(","),
+        form.getlist("occasion") + (form.get("occasion_extra") or "").split(","),
+    )
+
+
+def tags_for(conn, table: str, wine_id: int, fixed: list[str]) -> list[str]:
+    names = [r[0] for r in conn.execute(
+        f"SELECT name FROM {table} WHERE wine_id = ? ORDER BY name", (wine_id,))]
+    return sorted(names, key=lambda n: fixed.index(n) if n in fixed else len(fixed))
+
+
+def price_text(bottles) -> str | None:
+    prices = [b["price"] for b in bottles if b["price"] is not None]
+    if not prices:
+        return None
+    if min(prices) == max(prices):
+        return euro(prices[0])
+    return f"{euro(min(prices))} bis {euro(max(prices))}"
+
+
+def card(conn, wine) -> dict:
+    """Alles, was die Karteikarte zu einem Wein zeigt."""
+    wine_id = wine["id"]
+    bottles = conn.execute(
+        """SELECT * FROM bottles WHERE wine_id = ?
+           ORDER BY status = 'im_bestand' DESC, location, id""", (wine_id,)
+    ).fetchall()
+    in_stock = [b for b in bottles if b["status"] == "im_bestand"]
+    starts = [parse_date(b["purchase_date"]) or parse_date(b["stored_since"]) for b in in_stock]
+    dues = {b["id"]: turn_due(b, wine["turn_interval_days"]) for b in in_stock}
+    aromas = [r[0] for r in conn.execute(
+        "SELECT aroma FROM wine_aromas WHERE wine_id = ?", (wine_id,)) if r[0] in karte.AROMAS]
+    places: dict[str, int] = {}
+    for b in in_stock:
+        place = f"{b['location'] or 'ohne Standort'}, {b['position']}"
+        places[place] = places.get(place, 0) + 1
+    return {
+        **dict(wine),
+        "grapes": grapes_for(conn, wine_id),
+        "aromas": [karte.AROMAS[a] for a in sorted(aromas, key=karte.AROMA_ORDER.get)],
+        "foods": tags_for(conn, "wine_foods", wine_id, karte.FOODS),
+        "occasions": tags_for(conn, "wine_occasions", wine_id, karte.OCCASIONS),
+        "bottles": bottles, "in_stock": in_stock, "places": places, "dues": dues,
+        "turn_due": any(d and d <= today() for d in dues.values()),
+        "hex": karte.color_hex(wine["color_hue"], wine["color_depth"], wine["color"]),
+        "color_name": karte.color_name(wine["color_hue"], wine["color_depth"]),
+        "type_name": karte.TYPE_NAME.get(wine["color"], wine["color"]),
+        "radar": karte.radar([wine[key] for key, _ in karte.PROFILE]),
+        "age": karte.wine_age(wine["vintage"], today()),
+        "owned": karte.owned_since(min((s for s in starts if s), default=None), today()),
+        "price": price_text(in_stock or bottles),
+        "drink": drink_state(wine),
+        "cork": wine["closure"] in CORK_CLOSURES,
+    }
 
 
 # ---------------------------------------------------------------- Login
@@ -264,7 +376,9 @@ def manifest():
 
 @app.get("/sw.js")
 def service_worker():
-    return FileResponse(BASE / "static" / "sw.js", media_type="text/javascript")
+    script = (BASE / "static" / "sw.js").read_text(encoding="utf-8")
+    return Response(script.replace("__VERSION__", STATIC_VERSION), media_type="text/javascript",
+                    headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/fotos/{name}")
@@ -275,11 +389,35 @@ def photo(name: str):
     return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000"})
 
 
-# ---------------------------------------------------------------- Übersicht
+# ---------------------------------------------------------------- Startseite
+
+def suggestions(conn, food: str, occasion: str, limit: int = 6) -> tuple[list[dict], int]:
+    """Weine im Bestand zu Speise und Anlass, trinkreife zuerst.
+
+    Ohne Auswahl nur die ersten Vorschläge; der zweite Wert zählt die übrigen.
+    """
+    where, params = [], []
+    for table, value in (("wine_foods", food), ("wine_occasions", occasion)):
+        if value:
+            where.append(f"EXISTS (SELECT 1 FROM {table} t WHERE t.wine_id = w.id AND t.name = ?)")
+            params.append(value)
+    wines = conn.execute(
+        f"""SELECT w.* FROM wines w WHERE EXISTS (
+                SELECT 1 FROM bottles b WHERE b.wine_id = w.id AND b.status = 'im_bestand')
+            {"".join(" AND " + w for w in where)}""", params
+    ).fetchall()
+    wines.sort(key=lambda w: (DRINK_ORDER[drink_state(w)], w["drink_until"] or 9999,
+                              w["name"].casefold()))
+    shown = wines if where else wines[:limit]
+    return [card(conn, w) for w in shown], len(wines) - len(shown)
+
 
 @app.get("/", response_class=HTMLResponse)
-def dashboard(request: Request):
+def dashboard(request: Request, speise: str = "", anlass: str = ""):
     with get_db() as conn:
+        tonight, more = suggestions(conn, speise, anlass)
+        foods = tag_options(conn, "wine_foods", karte.FOODS)
+        occasions = tag_options(conn, "wine_occasions", karte.OCCASIONS)
         stats = conn.execute(
             """SELECT COUNT(*) AS bottles, COUNT(DISTINCT wine_id) AS wines,
                       SUM(price) AS value, SUM(size_ml) / 1000.0 AS liters
@@ -344,50 +482,51 @@ def dashboard(request: Request):
         "stats": stats, "by_color": by_color, "by_country": by_country,
         "by_grape": by_grape, "by_closure": by_closure, "by_location": by_location,
         "turn_list": turn_list, "drink_now": drink_now, "standing_cork": standing_cork,
-        "recent": recent, "today": today(),
+        "recent": recent, "today": today(), "tonight": tonight, "more": more,
+        "foods": foods, "occasions": occasions, "speise": speise, "anlass": anlass,
     })
 
 
-# ---------------------------------------------------------------- Weinliste
+# ---------------------------------------------------------------- Bibliothek
 
-@app.get("/weine", response_class=HTMLResponse)
-def wine_list(
-    request: Request,
-    q: str = "", color: str = "", country: str = "", grape: str = "", closure: str = "",
-    location: str = "", cuvee: str = "", bestand: str = "1", sort: str = "name",
-    vintage_from: str = "", vintage_to: str = "",
-):
+FILTER_DEFAULTS = {
+    "q": "", "color": "", "country": "", "grape": "", "closure": "", "location": "",
+    "cuvee": "", "bestand": "1", "sort": "name", "vintage_from": "", "vintage_to": "",
+}
+
+
+def find_wines(conn, f: dict):
     where, params = [], []
-    if q:
+    if f["q"]:
         where.append("""(w.name LIKE ? OR w.producer LIKE ? OR w.region LIKE ?
                          OR w.appellation LIKE ? OR w.notes LIKE ?
                          OR EXISTS (SELECT 1 FROM wine_grapes wg JOIN grapes g ON g.id = wg.grape_id
                                     WHERE wg.wine_id = w.id AND g.name LIKE ?))""")
-        params += [f"%{q}%"] * 6
-    for col, val in (("w.color", color), ("w.country", country), ("w.closure", closure)):
+        params += [f"%{f['q']}%"] * 6
+    for col, val in (("w.color", f["color"]), ("w.country", f["country"]), ("w.closure", f["closure"])):
         if val:
             where.append(f"{col} = ?")
             params.append(val)
-    if grape:
+    if f["grape"]:
         where.append("""EXISTS (SELECT 1 FROM wine_grapes wg JOIN grapes g ON g.id = wg.grape_id
                                 WHERE wg.wine_id = w.id AND g.name = ?)""")
-        params.append(grape)
-    if location:
+        params.append(f["grape"])
+    if f["location"]:
         where.append("""EXISTS (SELECT 1 FROM bottles b2 WHERE b2.wine_id = w.id
                                 AND b2.status = 'im_bestand' AND b2.location = ?)""")
-        params.append(location)
-    if cuvee == "1":
+        params.append(f["location"])
+    if f["cuvee"] == "1":
         where.append("(SELECT COUNT(*) FROM wine_grapes wg WHERE wg.wine_id = w.id) > 1")
-    elif cuvee == "0":
+    elif f["cuvee"] == "0":
         where.append("(SELECT COUNT(*) FROM wine_grapes wg WHERE wg.wine_id = w.id) = 1")
-    if to_int(vintage_from):
+    if to_int(f["vintage_from"]):
         where.append("w.vintage >= ?")
-        params.append(to_int(vintage_from))
-    if to_int(vintage_to):
+        params.append(to_int(f["vintage_from"]))
+    if to_int(f["vintage_to"]):
         where.append("w.vintage <= ?")
-        params.append(to_int(vintage_to))
-    having = "HAVING in_stock > 0" if bestand == "1" else ""
-    order = SORTS.get(sort, SORTS["name"])[1]
+        params.append(to_int(f["vintage_to"]))
+    having = "HAVING in_stock > 0" if f["bestand"] == "1" else ""
+    order = SORTS.get(f["sort"], SORTS["name"])[1]
     sql = f"""
         SELECT w.*,
                SUM(b.status = 'im_bestand') AS in_stock,
@@ -399,33 +538,43 @@ def wine_list(
         {"WHERE " + " AND ".join(where) if where else ""}
         GROUP BY w.id {having} ORDER BY {order}, w.name COLLATE NOCASE
     """
-    with get_db() as conn:
-        wines = conn.execute(sql, params).fetchall()
-        grapes = {w["id"]: grapes_for(conn, w["id"]) for w in wines}
-        bottles = {}
-        for w in wines:
-            bottles[w["id"]] = conn.execute(
-                "SELECT * FROM bottles WHERE wine_id = ? AND status = 'im_bestand'", (w["id"],)
-            ).fetchall()
-        options = all_options(conn)
+    return conn.execute(sql, params).fetchall()
 
-    turn_flags = {}
-    for w in wines:
-        dues = [turn_due(b, w["turn_interval_days"]) for b in bottles[w["id"]]]
-        dues = [d for d in dues if d]
-        turn_flags[w["id"]] = min(dues) <= today() if dues else False
 
-    filters = dict(q=q, color=color, country=country, grape=grape, closure=closure,
-                   location=location, cuvee=cuvee, bestand=bestand, sort=sort,
-                   vintage_from=vintage_from, vintage_to=vintage_to)
-    active = sum(1 for k, v in filters.items()
-                 if v and k not in ("sort", "bestand", "q")) + (bestand != "1")
-    return templates.TemplateResponse(request, "list.html", {
-        "wines": wines, "grapes": grapes, "turn_flags": turn_flags,
-        "drink_state": drink_state, "filters": filters, "active": active,
-        "sorts": SORTS, "o": options,
+def library(request: Request, conn, wine_id: int | None = None) -> dict:
+    """Kontext für die Bibliothek: links die Liste, rechts die geöffnete Karteikarte."""
+    params = request.query_params
+    filters = {k: params.get(k, default) for k, default in FILTER_DEFAULTS.items()}
+    view = params.get("ansicht") or request.cookies.get("ansicht")
+    wines = [{**dict(w), "card": card(conn, w)} for w in find_wines(conn, filters)]
+    # Am PC ist rechts immer eine Karte offen, am Handy zeigt /weine nur die Bibliothek.
+    shown_id = wine_id or (wines[0]["id"] if wines else None)
+    active = {k: v for k, v in filters.items() if v != FILTER_DEFAULTS[k]}
+    context = {
+        "wines": wines, "filters": filters, "sorts": SORTS, "o": all_options(conn),
+        "active": len([k for k in active if k not in ("q", "sort")]),
+        "query": "?" + urlencode(active) if active else "",
+        "view": view if view in VIEWS else VIEWS[0],
         "total_bottles": sum(w["in_stock"] or 0 for w in wines),
-    })
+        "opened": wine_id is not None, "w": None, "tastings": [], "today": today(),
+    }
+    if shown_id:
+        context["w"] = card(conn, load_wine(conn, shown_id))
+        context["tastings"] = conn.execute(
+            "SELECT * FROM tastings WHERE wine_id = ? ORDER BY date DESC, id DESC", (shown_id,)
+        ).fetchall()
+    return context
+
+
+@app.get("/weine", response_class=HTMLResponse)
+def wine_list(request: Request):
+    with get_db() as conn:
+        context = library(request, conn)
+    response = templates.TemplateResponse(request, "library.html", context)
+    if request.query_params.get("ansicht") in VIEWS:
+        response.set_cookie("ansicht", context["view"], max_age=60 * 60 * 24 * 365,
+                            samesite="lax")
+    return response
 
 
 # ---------------------------------------------------------------- Wein anlegen / bearbeiten
@@ -433,6 +582,9 @@ def wine_list(
 def wine_form_values(form) -> dict:
     color = clean(form.get("color"))
     closure = clean(form.get("closure"))
+    hue, _, depth = (form.get("color_pick") or "").partition(":")
+    if hue not in karte.HUES or depth not in karte.DEPTHS:
+        hue = depth = None
     return {
         "name": clean(form.get("name")) or "Unbenannter Wein",
         "producer": clean(form.get("producer")),
@@ -448,34 +600,60 @@ def wine_form_values(form) -> dict:
         "drink_until": to_int(form.get("drink_until")),
         "turn_interval_days": to_int(form.get("turn_interval_days")),
         "notes": clean(form.get("notes")),
+        "color_hue": hue,
+        "color_depth": depth,
+        **{key: level(form.get(key)) for key, _ in karte.PROFILE},
     }
 
 
-@app.get("/weine/neu", response_class=HTMLResponse)
-def new_wine(request: Request):
-    with get_db() as conn:
-        options = all_options(conn)
+def form_page(request: Request, conn, wine=None, foto: str | None = None):
+    c = card(conn, wine) if wine else None
     return templates.TemplateResponse(request, "wine_form.html", {
-        "wine": None, "grapes": [], "o": options, "today": today().isoformat(),
+        "wine": wine, "grapes": c["grapes"] if c else [], "o": all_options(conn),
+        "today": today().isoformat(), "foto": foto, "levels": karte.LEVELS,
+        "hues": karte.HUES, "families": karte.FAMILIES, "depths": karte.DEPTHS,
+        "aroma_groups": karte.aroma_picker(),
+        "picked_aromas": {a["key"] for a in c["aromas"]} if c else set(),
+        "picked_foods": c["foods"] if c else [],
+        "picked_occasions": c["occasions"] if c else [],
+        "radar": c["radar"] if c else karte.radar([None] * 5),
     })
+
+
+@app.get("/weine/neu", response_class=HTMLResponse)
+def new_wine(request: Request, foto: str = ""):
+    with get_db() as conn:
+        return form_page(request, conn, foto=existing_photo(foto))
+
+
+@app.post("/api/foto")
+def upload_photo(photo: UploadFile = File(...)):
+    """Foto vom Plus-Knopf: erst speichern, dann öffnet sich damit das Formular."""
+    name = save_photo(photo)
+    if not name:
+        raise HTTPException(400, "Kein Foto erhalten.")
+    return {"photo": name}
 
 
 @app.post("/weine/neu")
 async def create_wine(request: Request, photo: UploadFile | None = File(None)):
     form = await request.form()
     values = wine_form_values(form)
-    values["photo"] = save_photo(photo) or clean(form.get("label_photo"))
-    quantity = max(0, min(to_int(form.get("quantity")) or 1, 500))
+    values["photo"] = save_photo(photo) or existing_photo(form.get("label_photo"))
+    quantity = max(1, min(to_int(form.get("quantity")) or 1, 500))
     with get_db() as conn:
-        cols = ", ".join(values)
-        cur = conn.execute(
-            f"INSERT INTO wines ({cols}) VALUES ({', '.join('?' * len(values))})",
-            list(values.values()),
-        )
-        wine_id = cur.lastrowid
+        wine_id = insert_wine(conn, values)
         save_grapes(conn, wine_id, form.getlist("grape_name"), form.getlist("grape_percent"))
+        save_tags(conn, wine_id, *form_tags(form))
         add_bottles(conn, wine_id, quantity, form)
     return RedirectResponse(f"/weine/{wine_id}", status_code=303)
+
+
+def insert_wine(conn, values: dict) -> int:
+    return conn.execute(
+        f"INSERT INTO wines ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+        list(values.values()),
+    ).lastrowid
 
 
 def add_bottles(conn, wine_id: int, quantity: int, form) -> None:
@@ -508,42 +686,22 @@ def load_wine(conn, wine_id: int):
 @app.get("/weine/{wine_id}", response_class=HTMLResponse)
 def wine_detail(request: Request, wine_id: int):
     with get_db() as conn:
-        wine = load_wine(conn, wine_id)
-        grapes = grapes_for(conn, wine_id)
-        bottles = conn.execute(
-            """SELECT * FROM bottles WHERE wine_id = ?
-               ORDER BY status = 'im_bestand' DESC, location, id""",
-            (wine_id,),
-        ).fetchall()
-        tastings = conn.execute(
-            "SELECT * FROM tastings WHERE wine_id = ? ORDER BY date DESC, id DESC", (wine_id,)
-        ).fetchall()
-        options = all_options(conn)
-    in_stock = [b for b in bottles if b["status"] == "im_bestand"]
-    dues = {b["id"]: turn_due(b, wine["turn_interval_days"]) for b in in_stock}
-    return templates.TemplateResponse(request, "wine_detail.html", {
-        "wine": wine, "grapes": grapes, "bottles": bottles, "in_stock": in_stock,
-        "tastings": tastings, "dues": dues, "today": today(), "o": options,
-        "drink": drink_state(wine), "cork": wine["closure"] in CORK_CLOSURES,
-    })
+        load_wine(conn, wine_id)
+        context = library(request, conn, wine_id)
+    return templates.TemplateResponse(request, "library.html", context)
 
 
 @app.get("/weine/{wine_id}/bearbeiten", response_class=HTMLResponse)
 def edit_wine(request: Request, wine_id: int):
     with get_db() as conn:
-        wine = load_wine(conn, wine_id)
-        grapes = grapes_for(conn, wine_id)
-        options = all_options(conn)
-    return templates.TemplateResponse(request, "wine_form.html", {
-        "wine": wine, "grapes": grapes, "o": options, "today": today().isoformat(),
-    })
+        return form_page(request, conn, load_wine(conn, wine_id))
 
 
 @app.post("/weine/{wine_id}/bearbeiten")
 async def update_wine(request: Request, wine_id: int, photo: UploadFile | None = File(None)):
     form = await request.form()
     values = wine_form_values(form)
-    new_photo = save_photo(photo) or clean(form.get("label_photo"))
+    new_photo = save_photo(photo) or existing_photo(form.get("label_photo"))
     if new_photo:
         values["photo"] = new_photo
     with get_db() as conn:
@@ -554,6 +712,7 @@ async def update_wine(request: Request, wine_id: int, photo: UploadFile | None =
             [*values.values(), wine_id],
         )
         save_grapes(conn, wine_id, form.getlist("grape_name"), form.getlist("grape_percent"))
+        save_tags(conn, wine_id, *form_tags(form))
     return RedirectResponse(f"/weine/{wine_id}", status_code=303)
 
 
@@ -601,6 +760,36 @@ async def turn_many(request: Request):
     return RedirectResponse("/", status_code=303)
 
 
+def remove_bottle(conn, bottle, action: str, form) -> None:
+    """Flasche als getrunken oder verschenkt austragen, auf Wunsch mit Verkostung."""
+    day = clean(form.get("date")) or today().isoformat()
+    conn.execute("UPDATE bottles SET status = ?, removed_at = ? WHERE id = ?",
+                 (action, day, bottle["id"]))
+    if action == "getrunken" and (form.get("rating") or form.get("note")):
+        conn.execute(
+            """INSERT INTO tastings (wine_id, bottle_id, date, rating, occasion, food, note)
+               VALUES (?,?,?,?,?,?,?)""",
+            (bottle["wine_id"], bottle["id"], day, to_int(form.get("rating")),
+             clean(form.get("occasion")), clean(form.get("food")), clean(form.get("note"))),
+        )
+
+
+@app.post("/weine/{wine_id}/getrunken")
+async def drink_wine(request: Request, wine_id: int):
+    """Knopf auf der Karteikarte: die gewählte Flasche aus dem Bestand nehmen."""
+    form = await request.form()
+    with get_db() as conn:
+        bottle = conn.execute(
+            "SELECT * FROM bottles WHERE id = ? AND wine_id = ? AND status = 'im_bestand'",
+            (to_int(form.get("bottle_id")), wine_id),
+        ).fetchone()
+        if not bottle:
+            raise HTTPException(404, "Flasche nicht im Bestand")
+        action = "verschenkt" if form.get("action") == "verschenkt" else "getrunken"
+        remove_bottle(conn, bottle, action, form)
+    return RedirectResponse(f"/weine/{wine_id}", status_code=303)
+
+
 @app.post("/flaschen/{bottle_id}")
 async def update_bottle(request: Request, bottle_id: int):
     form = await request.form()
@@ -623,19 +812,7 @@ async def update_bottle(request: Request, bottle_id: int):
                  clean(form.get("stored_since")), bottle_id),
             )
         elif action in ("getrunken", "verschenkt"):
-            conn.execute(
-                "UPDATE bottles SET status = ?, removed_at = ? WHERE id = ?",
-                ("getrunken" if action == "getrunken" else "verschenkt",
-                 clean(form.get("date")) or today().isoformat(), bottle_id),
-            )
-            if action == "getrunken" and (form.get("rating") or form.get("note")):
-                conn.execute(
-                    """INSERT INTO tastings (wine_id, bottle_id, date, rating, occasion, food, note)
-                       VALUES (?,?,?,?,?,?,?)""",
-                    (wine_id, bottle_id, clean(form.get("date")) or today().isoformat(),
-                     to_int(form.get("rating")), clean(form.get("occasion")),
-                     clean(form.get("food")), clean(form.get("note"))),
-                )
+            remove_bottle(conn, bottle, action, form)
         elif action == "zurueck":
             conn.execute(
                 "UPDATE bottles SET status = 'im_bestand', removed_at = NULL WHERE id = ?",
@@ -682,6 +859,91 @@ async def recognize_label(photo: UploadFile = File(...), research: str = Form("0
     return result
 
 
+# ---------------------------------------------------------------- Aus dem Chat einfügen
+
+class ImportProblem(Exception):
+    pass
+
+
+def parse_import(text: str) -> list[dict]:
+    """JSON aus dem Chat lesen: ein Wein oder eine Liste, auch mit Text oder ``` drumherum."""
+    starts = [i for i in (text.find("["), text.find("{")) if i >= 0]
+    if not starts:
+        raise ImportProblem("Kein Weindaten-Block gefunden. Bitte den ganzen Block aus dem Chat kopieren.")
+    try:
+        data, _ = json.JSONDecoder().raw_decode(text[min(starts):])
+    except json.JSONDecodeError as exc:
+        raise ImportProblem("Der Block ist unvollständig oder beschädigt. "
+                            "Bitte noch einmal komplett kopieren.") from exc
+    wines = data if isinstance(data, list) else [data]
+    if not wines:
+        raise ImportProblem("Der Block enthält keine Weine.")
+    for number, wine in enumerate(wines, 1):
+        if not isinstance(wine, dict) or not str(wine.get("name") or "").strip():
+            raise ImportProblem(f"Wein {number} hat keinen Namen.")
+    return wines
+
+
+def text_fields(data: dict) -> dict[str, str]:
+    """Einfache Werte als Text, damit Import und Formular dieselbe Prüfung nutzen."""
+    return {k: str(v) for k, v in data.items() if isinstance(v, (str, int, float))}
+
+
+def import_wine(conn, data: dict) -> dict:
+    """Einen Wein anlegen. Schon vorhandene Weine bleiben unverändert."""
+    fields = text_fields(data)
+    hue, depth = karte.slug(fields.get("color_hue", "")), fields.get("color_depth", "")
+    fields["color_pick"] = f"{hue}:{depth}"
+    values = wine_form_values(fields)
+    title = " ".join(str(v) for v in (values["name"], values["vintage"]) if v)
+    known = conn.execute(
+        """SELECT id FROM wines WHERE name = ? COLLATE NOCASE AND vintage IS ?
+           AND COALESCE(producer, '') = ? COLLATE NOCASE""",
+        (values["name"], values["vintage"], values["producer"] or ""),
+    ).fetchone()
+    if known:
+        return {"id": known["id"], "title": title, "new": False, "ignored": []}
+
+    def items(key):
+        value = data.get(key)
+        return value if isinstance(value, list) else []
+
+    aromas = [str(a) for a in items("aromas")]
+    ignored = [a for a in aromas if karte.slug(a) not in karte.AROMAS]
+    checks = ["color", "closure", "color_hue", *(key for key, _ in karte.PROFILE)]
+    ignored += [fields[key] for key in checks if fields.get(key) and values[key] is None]
+
+    wine_id = insert_wine(conn, values)
+    grapes = [g if isinstance(g, dict) else {"name": g} for g in items("grapes")]
+    save_grapes(conn, wine_id, [str(g.get("name") or "") for g in grapes],
+                [str(g.get("percent") or "") for g in grapes])
+    save_tags(conn, wine_id, aromas, items("foods"), items("occasions"))
+    bottles = data.get("bottles")
+    for group in bottles if isinstance(bottles, list) else [bottles or {}]:
+        group = text_fields(group) if isinstance(group, dict) else {"quantity": str(group)}
+        quantity = to_int(group.get("quantity"))
+        add_bottles(conn, wine_id, max(0, min(1 if quantity is None else quantity, 500)), group)
+    return {"id": wine_id, "title": title, "new": True, "ignored": ignored}
+
+
+@app.get("/einfuegen", response_class=HTMLResponse)
+def import_form(request: Request):
+    return templates.TemplateResponse(request, "import.html", {"error": None, "results": None})
+
+
+@app.post("/einfuegen", response_class=HTMLResponse)
+def import_wines(request: Request, daten: str = Form("")):
+    try:
+        wines = parse_import(daten)
+    except ImportProblem as exc:
+        return templates.TemplateResponse(
+            request, "import.html", {"error": str(exc), "results": None, "daten": daten},
+            status_code=400)
+    with get_db() as conn:
+        results = [import_wine(conn, wine) for wine in wines]
+    return templates.TemplateResponse(request, "import.html", {"error": None, "results": results})
+
+
 # ---------------------------------------------------------------- Export
 
 @app.get("/export.csv")
@@ -693,19 +955,27 @@ def export_csv():
         "Appellation", "Farbe", "Geschmack", "Alkohol", "Verschluss", "Rebsorten",
         "Trinken ab", "Trinken bis", "Größe ml", "Preis", "Händler", "Kaufdatum",
         "Eingelagert seit", "Zuletzt gewendet", "Lage", "Standort", "Status", "Entnommen am",
+        "Weinfarbe", *(label for _, label in karte.PROFILE), "Aromen", "Speisen", "Anlässe",
     ])
     with get_db() as conn:
         rows = conn.execute(
             """SELECT b.*, w.* , b.id AS bottle_id FROM bottles b
                JOIN wines w ON w.id = b.wine_id ORDER BY w.name, b.id"""
         ).fetchall()
-        grape_text = {}
+        grape_text, tags = {}, {}
         for r in rows:
             if r["wine_id"] not in grape_text:
                 grape_text[r["wine_id"]] = ", ".join(
                     g["name"] + (f" {g['percent']:g}%" if g["percent"] else "")
                     for g in grapes_for(conn, r["wine_id"])
                 )
+                aromas = conn.execute(
+                    "SELECT aroma FROM wine_aromas WHERE wine_id = ?", (r["wine_id"],))
+                tags[r["wine_id"]] = [
+                    ", ".join(karte.AROMAS[a[0]]["name"] for a in aromas if a[0] in karte.AROMAS),
+                    ", ".join(tags_for(conn, "wine_foods", r["wine_id"], karte.FOODS)),
+                    ", ".join(tags_for(conn, "wine_occasions", r["wine_id"], karte.OCCASIONS)),
+                ]
     for r in rows:
         writer.writerow([
             r["bottle_id"], r["wine_id"], r["name"], r["producer"], r["vintage"], r["country"],
@@ -713,6 +983,8 @@ def export_csv():
             r["closure"], grape_text[r["wine_id"]], r["drink_from"], r["drink_until"],
             r["size_ml"], r["price"], r["merchant"], r["purchase_date"], r["stored_since"],
             r["last_turned"], r["position"], r["location"], r["status"], r["removed_at"],
+            karte.color_name(r["color_hue"], r["color_depth"]),
+            *(r[key] for key, _ in karte.PROFILE), *tags[r["wine_id"]],
         ])
     data = "\ufeff" + out.getvalue()  # BOM, damit Excel Umlaute richtig anzeigt
     return StreamingResponse(

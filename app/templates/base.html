@@ -1,34 +1,44 @@
+{% from "_macros.html" import icon with context %}
+{% set path = request.url.path %}
 <!doctype html>
 <html lang="de">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#5b1a2b">
+  <meta name="theme-color" content="#F7F1E6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1C1714" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Weinkeller">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/static/icon-192.png">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="preload" href="/static/fonts/playfair-display-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css?v={{ static_version }}">
   <title>{% block title %}Weinkeller{% endblock %}</title>
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
+  {% set in_library = path.startswith('/weine') and path != '/weine/neu' %}
   <header class="topbar">
-    <a href="/" class="brand"><img src="/static/icon.svg" alt="" width="28" height="28"> Weinkeller</a>
-    <nav class="mainnav">
-      <a href="/" {% if request.url.path == '/' %}class="active"{% endif %}>Übersicht</a>
-      <a href="/weine" {% if request.url.path.startswith('/weine') and request.url.path != '/weine/neu' %}class="active"{% endif %}>Weine</a>
-      <a href="/weine/neu" class="btn btn-primary btn-small">+ Wein</a>
+    <a href="/" class="brand">Weinkeller</a>
+    {% if path != '/login' %}
+    <nav class="mainnav" aria-label="Hauptbereiche">
+      <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>Heute</a>
+      <a href="/weine" {% if in_library %}aria-current="page"{% endif %}>Bibliothek</a>
+      <a href="/weine/neu" class="btn btn-primary">{{ icon('ui-plus') }} Neu</a>
     </nav>
+    {% endif %}
   </header>
   <main class="container">
     {% block content %}{% endblock %}
   </main>
-  <nav class="bottomnav">
-    <a href="/" {% if request.url.path == '/' %}class="active"{% endif %}><span>◉</span>Übersicht</a>
-    <a href="/weine/neu" class="add"><span>＋</span>Neu</a>
-    <a href="/weine" {% if request.url.path == '/weine' %}class="active"{% endif %}><span>☰</span>Weine</a>
+  {% if path != '/login' %}
+  <nav class="bottomnav" aria-label="Hauptbereiche">
+    <a href="/" {% if path == '/' %}aria-current="page"{% endif %}>{{ icon('ui-glas') }}Heute</a>
+    <label class="add"><input type="file" id="quick-photo" accept="image/*" capture="environment" class="visually-hidden" aria-label="Neuer Wein mit Etikett-Foto"><span>{{ icon('ui-plus') }}</span>Neu</label>
+    <a href="/weine" {% if in_library %}aria-current="page"{% endif %}>{{ icon('ui-karten') }}Bibliothek</a>
   </nav>
-  <script src="/static/app.js" defer></script>
+  <div class="overlay" id="photo-wait" role="status" hidden><span class="spinner"></span> Foto wird gespeichert …</div>
+  {% endif %}
+  <script src="/static/app.js?v={{ static_version }}" defer></script>
 </body>
 </html>
